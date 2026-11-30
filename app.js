@@ -73,7 +73,13 @@ const TONE = [
 const MAJ_KEYS = ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb'];
 const MIN_KEYS = ['A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'D', 'G', 'C', 'F', 'Bb', 'Eb'];
 const PC_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+// cents from equal temperament for each degree above the keynote
+// just (5-limit): sweet thirds and sixths that lock with a drone
 const JUST = [0, 11.73, 3.91, 15.64, -13.69, -1.96, -9.78, 1.96, 13.69, -15.64, -3.91, -11.73];
+// Pythagorean (stacked pure fifths): the "melodic" tuning, with high leading notes and major thirds, low minor thirds
+const PYTH = [0, -9.78, 3.91, -5.87, 7.82, -1.96, 11.73, 1.96, -7.82, 5.87, -3.91, 9.78];
+const TUNINGS = { just: ['Just', 'Just intonation: for playing against a drone'], pyth: ['Pyth.', 'Pythagorean: melodic tuning for unaccompanied playing'], et: ['Equal', 'Equal temperament: as a piano'] };
+const tuneTable = () => ({ just: JUST, pyth: PYTH })[state.settings.traceTuning] || null;
 const MODES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10, 9, 11], chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] };
 
 function load(k) { try { return JSON.parse(localStorage.getItem(k)) || null; } catch (e) { return null; } }
@@ -545,36 +551,43 @@ function mountTone(el, st) {
 }
 
 /* ================= sight-reading ================= */
-// Beam quavers and shorter notes by the beat (pairs in 2/4, 3/4, 4/4; threes in 6/8). In ABC, notes written
-// without a space between them are beamed together, so this rewrites the spacing of each bar.
+// Beam quavers and shorter notes by the beat (pairs in 2/4, 3/4, 4/4; threes in 6/8 and 9/8; 3+2 in 5/8 and
+// 2+2+3 in 7/8). In ABC, notes written without a space between them are beamed together, so this rewrites the
+// spacing of each bar. Triplets count as two-thirds of their written length.
 function beamAbc(abc) {
   const m = abc.match(/^M:(\d+)\/(\d+)/m), L = abc.match(/^L:1\/(\d+)/m);
   if (!m || !L) return abc;
-  const num = +m[1], den = +m[2], unit = 1 / +L[1];
-  const beat = (den === 8 && num % 3 === 0 ? 3 / 8 : 1 / den) / unit, full = num / den / unit;   // in units of L
+  const num = +m[1], den = +m[2], u = +L[1] / den;   // units of L per beat of the time signature
+  const full = num * u;
+  const groups = den === 8 ? (num % 3 === 0 ? Array(num / 3).fill(3) : num === 5 ? [3, 2] : num === 7 ? [2, 2, 3] : Array(num).fill(1)) : Array(num).fill(1);
+  const bounds = new Set([0]); groups.reduce((a, g) => { bounds.add(+(a + g * u).toFixed(6)); return a + g * u; }, 0);
   const durOf = d => { if (!d) return 1; const [a, b] = d.split('/'); const n = a === '' ? 1 : +a; return d.includes('/') ? n / (b === '' || b == null ? 2 : +b) : n; };
-  const unitRe = /((?:![^!]*!|"[^"]*"|\.|\()*)(\[[^\]]+\]|[_=^]*[A-Ga-gz][,']*)(\d*(?:\/\d*)?)((?:-|\))*)/g;
-  const lines = abc.split('\n');
+  const unitRe = /((?:![^!]*!|"[^"]*"|\.|\(\d(?::\d*){0,2}|\()*)(\[[^\]]+\]|[_=^]*[A-Ga-gz][,']*)(\d*(?:\/\d*)?)((?:-|\))*)/g;
   let first = true;
-  return lines.map(line => {
-    if (/^[A-Za-z]:/.test(line)) return line;
+  return abc.split('\n').map(line => {
+    if (/^[A-Za-z]:/.test(line) || line.startsWith('%')) return line;
     return line.split(/(\|\]|\|)/).map(seg => {
       if (seg === '|' || seg === '|]' || !seg.trim()) return seg;
-      const units = []; let mm;
+      const units = []; let mm, tup = 0, fac = 1;
       unitRe.lastIndex = 0;
-      while ((mm = unitRe.exec(seg))) units.push({ text: mm[0], rest: /z/.test(mm[2]) && !mm[2].startsWith('['), d: durOf(mm[3]) });
+      while ((mm = unitRe.exec(seg))) {
+        const t = mm[1].match(/\((\d)/);
+        if (t) { const n = +t[1]; tup = n; fac = n === 3 ? 2 / 3 : n === 2 ? 3 / 2 : n === 4 ? 3 / 4 : n === 6 ? 2 / 3 : n === 5 || n === 7 ? (num % 3 === 0 && den === 8 ? 3 : 2) / n : 1; }
+        let d = durOf(mm[3]);
+        if (tup > 0) { d *= fac; tup--; }
+        units.push({ text: mm[0], rest: /z/.test(mm[2]) && !mm[2].startsWith('['), d });
+      }
       if (!units.length) return seg;
-      const total = units.reduce((a, u) => a + u.d, 0);
+      const total = units.reduce((a, x) => a + x.d, 0);
       let pos = first && total < full - 1e-6 ? full - total : 0;   // a pick-up bar counts from the end
       first = false;
       let out = '';
-      units.forEach((u, i) => {
+      units.forEach((x, i) => {
         if (i > 0) {
-          const prev = units[i - 1], onBeat = Math.abs(pos / beat - Math.round(pos / beat)) < 1e-6;
-          const join = !onBeat && prev.d < beat && u.d < beat && !prev.rest && !u.rest;
-          out += join ? '' : ' ';
+          const onB = bounds.has(+(pos % full).toFixed(6)) || Math.abs(pos - full) < 1e-6;
+          out += !onB && !units[i - 1].rest && !x.rest ? '' : ' ';
         }
-        out += u.text; pos += u.d;
+        out += x.text; pos += x.d;
       });
       return ' ' + out + ' ';
     }).join('');
@@ -587,7 +600,7 @@ function mountSight(el, st) {
     const g = sg.grade, list = window.SIGHT[g], i = clamp(sg.idx[g] || 0, 0, list.length - 1), ex = list[i];
     el.innerHTML = `<div class="row"><span class="muted small">Grade</span><div class="seg-ctl" id="sr-g">${Object.keys(window.SIGHT).map(Number).map(v => `<button data-v="${v}" class="${v === g ? 'on' : ''}">${v}</button>`).join('')}</div>
       <span class="muted small">Piece</span><div class="seg-ctl" id="sr-i">${list.map((x, j) => `<button data-v="${j}" class="${j === i ? 'on' : ''}">${j + 1}${sg.played[g + '-' + j] ? ' ✓' : ''}</button>`).join('')}</div><span class="grow"></span>
-      <span class="muted small">${ex.tempo.beat === 'q.' ? '♩.' : '♩'} = ${ex.tempo.bpm}</span></div>
+      <span class="muted small">${{ 'q.': '♩.', e: '♪' }[ex.tempo.beat] || '♩'} = ${ex.tempo.bpm}</span></div>
       <h2 style="margin:10px 0 0">${esc(ex.title)}</h2>
       <div class="score" id="sr-score"></div>
       <div class="row"><button id="sr-look">${look ? 'Look: ' + look + ' s' : 'Start 30 s look'}</button><button id="sr-hear" ${playing ? 'disabled' : ''}>${playing ? 'Playing…' : 'Hear it'}</button><span class="grow"></span>
@@ -605,7 +618,7 @@ function mountSight(el, st) {
     $('#sr-hear', el).onclick = () => {
       if (playing) return;
       const tr = v.setUpAudio({}).tracks[0].filter(n => n.cmd === 'note');
-      const whole = ex.tempo.beat === 'q.' ? (8 / 3) * 60 / ex.tempo.bpm : 4 * 60 / ex.tempo.bpm;
+      const whole = ({ 'q.': 8 / 3, e: 8 }[ex.tempo.beat] || 4) * 60 / ex.tempo.bpm;
       const t0 = A.getCtx().currentTime + 0.15;
       tr.forEach(n => A.playNote(n.pitch, t0 + n.start * whole, Math.max(0.12, n.duration * whole * 0.95), state.settings.timbre, 0.22));
       const end = tr.reduce((a, n) => Math.max(a, n.start + n.duration), 0) * whole;
@@ -798,12 +811,23 @@ const live = [];
 let rec = null;
 // notes the scales play-along expects (times on the audio clock), drawn on the trace as targets
 let paGuide = null;
+let bleed = null, bleedOn = false, bleedT = 0, bleedFirst = [], bleedCap = Infinity;
 A.Mic.on(ev => {
   if (ev.gated) return;   // a metronome tick was reaching the mic: leave a short gap rather than a wrong reading
   const prev = A.Mic._prev; A.Mic._prev = ev.midi;
   let m = ev.midi;
   if (m != null && (prev == null || Math.abs(prev - m) > 0.6)) m = null;
-  if (m != null && A.Drone.playing && !state.settings.aec && A.Drone.notes.some(d => Math.abs(m - (d - 12)) < 0.3)) m = null;
+  // drone bleed: with the violin silent the mic still hears the drone. Track the quietest recent level while the drone
+  // plays (it creeps up slowly, drops at once), and ignore readings on a drone pitch, in any octave, near that level.
+  // Playing in unison with the drone is much louder at the mic, so it still shows.
+  // The level in the first 0.6 s after the drone starts caps the estimate, so long unbroken playing can't drag it up.
+  if (A.Drone.playing) {
+    if (!bleedOn) { bleedOn = true; bleedT = ev.t; bleedFirst = []; bleedCap = Infinity; bleed = ev.rms; }
+    if (ev.t - bleedT < 0.6) bleedFirst.push(ev.rms);
+    else if (bleedFirst.length) { const f = bleedFirst.sort((a, b) => a - b); bleedCap = f[f.length >> 1] * 1.3; bleedFirst = []; }
+    bleed = Math.min(bleed * 1.003, ev.rms, bleedCap);
+    if (m != null && !state.settings.aec && ev.rms < bleed * 2.2 && A.Drone.notes.some(d => { const k = Math.round((m - d) / 12); return Math.abs(m - d - 12 * k) < 0.3; })) m = null;
+  } else bleedOn = false;
   live.push({ t: ev.t, midi: m });
   while (live.length && ev.t - live[0].t > 20) live.shift();
   if (rec) rec.data.push({ t: ev.t - rec.start, midi: m });
@@ -816,7 +840,7 @@ function laneInfo(tonic, mode) {
   const name = pc => spell[pc] || (flats ? ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'] : ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'])[pc];
   return { tpc, set: new Set(MODES[mode] || MODES.major), name };
 }
-const targetOf = (m, info, just) => m + (just ? JUST[((m - info.tpc) % 12 + 12) % 12] / 100 : 0);
+const targetOf = (m, info, T) => m + (T ? T[((m - info.tpc) % 12 + 12) % 12] / 100 : 0);
 function nearest(p, info, just) {
   let best = null;
   for (let m = Math.floor(p) - 2; m <= Math.ceil(p) + 2; m++) {
@@ -864,14 +888,14 @@ function colors() {
 }
 function mountTrace(el, o) {
   let review = null, blind = false, audio = null;
-  const just = () => state.settings.traceTuning === 'just';
+  const tun = () => TUNINGS[state.settings.traceTuning] ? state.settings.traceTuning : 'just';
   const head = () => {
     const L = o.lanes();
     el.innerHTML = `<div class="tracep"><div class="hdr">
       ${o.keyPick ? `<select id="tr-key" aria-label="Key" title="${o.chromOnly ? 'Key: just intonation is measured from its keynote' : 'Key'}">${(L.mode === 'minor' ? MIN_KEYS : MAJ_KEYS).map(k => `<option value="${k}" ${k === L.tonic ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select>
         ${o.chromOnly ? (o.compact ? '' : '<span class="muted small">Nearest semitone</span>') : `<div class="seg-ctl" id="tr-mode">${['major', 'minor', 'chromatic'].map(k => `<button data-v="${k}" class="${k === L.mode ? 'on' : ''}">${k === 'chromatic' ? 'Chrom.' : k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>`}` : (o.compact ? '<b class="small">Trace</b>' : `<span class="muted small">${o.vibrato ? 'Vibrato view' : 'Lanes: ' + S.prettyName(L.tonic) + ' ' + L.mode}</span>`)}
       <span class="grow"></span>
-      ${o.vibrato ? '' : o.compact ? `<button id="tr-tun1" title="Tuning of the lanes: tap to switch">${just() ? 'Just' : 'Equal'}</button>` : `<div class="seg-ctl" id="tr-tun"><button data-v="just" class="${just() ? 'on' : ''}">Just</button><button data-v="et" class="${just() ? '' : 'on'}">Equal</button></div>`}
+      ${o.vibrato ? '' : o.compact ? `<button id="tr-tun1" title="${TUNINGS[tun()][1]}. Tap to switch.">${TUNINGS[tun()][0]}</button>` : `<div class="seg-ctl" id="tr-tun">${Object.entries(TUNINGS).map(([k, [l, t]]) => `<button data-v="${k}" title="${t}" class="${tun() === k ? 'on' : ''}">${l}</button>`).join('')}</div>`}
       <button class="icon" id="tr-blind" aria-label="Blind mode">${blind ? I.eyeoff : I.eye}</button>
       ${review ? '' : `<button id="tr-rec" class="${rec && rec.owner === el ? 'rec' : ''} ${o.compact ? 'icon' : ''}" aria-label="Record">${rec && rec.owner === el ? (o.compact ? I.stop : 'Stop') : '<span class="dot"></span>' + (o.compact ? '' : ' Record')}</button>`}
       ${o.full ? '' : `<button class="icon" id="tr-full" aria-label="Open full trace">${I.expand}</button>`}
@@ -879,7 +903,7 @@ function mountTrace(el, o) {
       ${review ? `<div class="row" style="margin-top:10px"><button class="primary" id="rv-play">Play</button><input type="range" id="rv-pos" min="0" max="1000" value="0" class="grow"><span id="rv-time" class="muted small"></span><button id="rv-close">Back to live</button></div>` : ''}</div>`;
     const kk = $('#tr-key', el); if (kk) kk.onchange = () => { state.ui.traceKey.tonic = kk.value; save(); head(); };
     const md = $('#tr-mode', el); if (md) md.onclick = e => { const b = e.target.closest('button'); if (!b) return; state.ui.traceKey.mode = b.dataset.v; const keys = b.dataset.v === 'minor' ? MIN_KEYS : MAJ_KEYS; if (!keys.includes(state.ui.traceKey.tonic)) state.ui.traceKey.tonic = keys[0]; save(); head(); };
-    const t1 = $('#tr-tun1', el); if (t1) t1.onclick = () => { state.settings.traceTuning = just() ? 'et' : 'just'; save(); head(); };
+    const t1 = $('#tr-tun1', el); if (t1) t1.onclick = () => { const ks = Object.keys(TUNINGS); state.settings.traceTuning = ks[(ks.indexOf(tun()) + 1) % ks.length]; save(); head(); };
     const tn = $('#tr-tun', el); if (tn) tn.onclick = e => { const b = e.target.closest('button'); if (!b) return; state.settings.traceTuning = b.dataset.v; save(); head(); };
     $('#tr-blind', el).onclick = () => { blind = !blind; head(); };
     const fl = $('#tr-full', el); if (fl) fl.onclick = () => { if (!o.keyPick) { const L2 = o.lanes(); state.ui.traceKey = { tonic: L2.tonic, mode: L2.mode }; } go('trace'); };
@@ -978,7 +1002,7 @@ function mountTrace(el, o) {
       }
       return;
     }
-    const L = o.lanes(), info = laneInfo(L.tonic, L.mode), J = just();
+    const L = o.lanes(), info = laneInfo(L.tonic, L.mode), J = tuneTable();
     const recent = data.filter(d => d.midi != null && d.t > tEnd - (review ? win : 1.5) && d.t <= tEnd).map(d => d.midi).sort((a, b) => a - b);
     let want = recent.length ? recent[recent.length >> 1] : (center == null ? 67 : center);
     if (G) {   // follow the music: centre on the notes due around now
@@ -1172,7 +1196,7 @@ function mountScalesStep(el, ctx, st) {
     const durs = D.notes.map((n, i) => i === D.notes.length - 1 ? 2 * beat : beat / npb);
     if (P.guide) D.notes.forEach((n, i) => A.playNote(n.midi, times[i], durs[i] * 0.92, 'sine', 0.16));
     const els = $$('#sc-score .abcjs-note', el);
-    const L = ctx.lanes(), info = laneInfo(L.tonic, L.mode), J = state.settings.traceTuning === 'just';
+    const L = ctx.lanes(), info = laneInfo(L.tonic, L.mode), J = tuneTable();
     run = { els: els.length === D.notes.length ? els : [], marks: [], raf: 0, cur: -1 };
     run.els.forEach(e => { e.classList.remove('pa-good', 'pa-warn', 'pa-bad', 'pa-none'); e.style.color = ''; });
     const pcol = colors();
