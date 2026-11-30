@@ -98,12 +98,23 @@
         }
       }
       up.push({ li: t.li, acc: t.acc, oct: startOct + octaves, midi: midiOf(t.li, t.acc, startOct + octaves) });
-      return up.concat(up.slice(0, -1).reverse());
+      // diminished 7ths: spell the way exam books do, avoiding F♭, C♭, E♯, B♯ and double accidentals (D F A♭ B, not D F A♭ C♭)
+      const run = type === 'arpDim7' ? up.map(plainSpelling) : up;
+      return run.concat(run.slice(0, -1).reverse());
     }
     const up = buildRun(tonic, T.asc, startOct, octaves);
     const downSrc = T.desc ? buildRun(tonic, T.desc, startOct, octaves) : up;
     const down = downSrc.slice(0, -1).reverse();
     return up.concat(down);
+  }
+
+  function plainSpelling(n) {
+    const name = LETTERS[n.li] + n.acc;
+    if (Math.abs(n.acc) <= 1 && !['F-1', 'C-1', 'E1', 'B1'].includes(name)) return n;
+    const pc = ((n.midi % 12) + 12) % 12, nat = LETTER_PC.indexOf(pc);
+    if (nat >= 0) return { li: nat, acc: 0, oct: Math.floor(n.midi / 12) - 1, midi: n.midi };
+    const acc = n.acc > 0 ? 1 : -1, li = LETTER_PC.indexOf(((pc - acc) % 12 + 12) % 12);
+    return { li, acc, oct: Math.floor((n.midi - acc) / 12) - 1, midi: n.midi };
   }
 
   function chromaticNotes(tonic, octaves, startOct) {
@@ -305,17 +316,18 @@
     let minor = T.minor && type !== 'chromatic';
     let keyT = tonic;
     if (type === 'arpDom7') { const f = spellDegrees(tonic, TYPES.major.asc)[3]; keyT = LETTERS[f.li] + (f.acc > 0 ? '#'.repeat(f.acc) : 'b'.repeat(-f.acc)); minor = false; }
-    if (type === 'arpDim7') minor = true;
+    if (type === 'arpDim7') { keyT = 'C'; minor = false; }   // no key signature: accidentals written in
     const { sig } = keySignature(keyT, minor);
     let head = 'X:1\nM:none\nL:1/8\nK:' + abcKey(keyT, minor) + '\n';
     let body = '';
     const spans = [];
     let cur = {};
     let lastPos = null;
-    const perBar = T.chord ? (T.chord.length === 4 ? 8 : 6) : 8;
+    // scales in quavers, 8 to a bar; arpeggios in crotchets, one chord's worth (3 or 4 notes) to a bar
+    const perBar = T.chord ? T.chord.length : 8, len = T.chord ? '2' : '', lastLen = '4';
     notes.forEach((n, i) => {
       if (i > 0 && i % perBar === 0) { body += ' | '; cur = {}; }
-      else if (i > 0 && i % (perBar / 2) === 0) body += ' ';
+      else if (T.chord ? i > 0 : (i > 0 && i % (perBar / 2) === 0)) body += ' ';
       const key = n.li + ':' + n.oct;
       const have = key in cur ? cur[key] : (sig[n.li] || 0);
       let acc = '';
@@ -328,7 +340,7 @@
       }
       const isLast = i === notes.length - 1;
       const start = head.length + body.length;
-      body += deco + acc + abcPitch(n) + (isLast ? '4' : '');
+      body += deco + acc + abcPitch(n) + (isLast ? lastLen : len);
       spans.push({ start, end: head.length + body.length });
     });
     body += ' |]';

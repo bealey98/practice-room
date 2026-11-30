@@ -1071,7 +1071,7 @@ function mountScalesStep(el, ctx, st) {
   const P = state.play;
   const restartDrone = () => { if (A.Drone.playing && droneOwner === ctx.drone.key) startDrone(ctx.drone.get(), ctx.drone.key); const p = $('#p-drone'); if (p && p._redraw) p._redraw(); };
   const tempoOf = t => P.tempo[t] || 60, targetOf2 = t => P.target[t] || 80;
-  const npbOf = t => (S.TYPES[t].chord && S.TYPES[t].chord.length === 3) ? 3 : 2;
+  const npbOf = t => S.TYPES[t].chord ? 1 : 2;   // arpeggios in crotchets, scales in quavers
   const stopRun = (keepMarks) => {
     if (!run) return;
     cancelAnimationFrame(run.raf);
@@ -1099,7 +1099,7 @@ function mountScalesStep(el, ctx, st) {
           <button class="icon" id="pa-m" aria-label="Slower">−</button><span class="tempo" id="pa-bpm">♩ ${bpm}</span><button class="icon" id="pa-p" aria-label="Faster">+</button>
           <span class="muted small">target</span><input type="number" id="pa-tgt" value="${tgt}" min="30" max="240" style="width:72px" aria-label="Target tempo">
           <button class="sw ${P.guide ? 'on' : ''}" id="pa-guide" title="Plays each note with you. Intonation marks are less reliable while it plays."><span class="k"></span>Guide notes</button>
-          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : `${npbOf(it.type) === 3 ? 'Three' : 'Two'} notes to a beat after a one-bar count-in.`}</span>
+          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : `${npbOf(it.type) === 1 ? 'One note' : 'Two notes'} to a beat after a one-bar count-in.`}</span>
           <span class="small" id="pa-best">${bestHtml(best)}</span></div>
         ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
     drawScore($('#sc-score', el), D, draw);
