@@ -107,7 +107,8 @@ if (!state.etudeV) {   // one 20-minute étude step instead of separate étude s
   }
   state.etudeV = 1;
 }
-state.sight = Object.assign({ grade: 3, idx: { 3: 0, 4: 0 }, played: {} }, state.sight);
+state.sight = Object.assign({ grade: 3, played: {} }, state.sight);
+state.sight.idx = Object.assign({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }, state.sight.idx);
 state.fing = Object.assign({ prefs: {}, ov: {} }, state.fing);
 state.history = state.history || [];
 state.tempo = state.tempo || {};
@@ -540,13 +541,48 @@ function mountTone(el, st) {
 }
 
 /* ================= sight-reading ================= */
+// Beam quavers and shorter notes by the beat (pairs in 2/4, 3/4, 4/4; threes in 6/8). In ABC, notes written
+// without a space between them are beamed together, so this rewrites the spacing of each bar.
+function beamAbc(abc) {
+  const m = abc.match(/^M:(\d+)\/(\d+)/m), L = abc.match(/^L:1\/(\d+)/m);
+  if (!m || !L) return abc;
+  const num = +m[1], den = +m[2], unit = 1 / +L[1];
+  const beat = (den === 8 && num % 3 === 0 ? 3 / 8 : 1 / den) / unit, full = num / den / unit;   // in units of L
+  const durOf = d => { if (!d) return 1; const [a, b] = d.split('/'); const n = a === '' ? 1 : +a; return d.includes('/') ? n / (b === '' || b == null ? 2 : +b) : n; };
+  const unitRe = /((?:![^!]*!|"[^"]*"|\.|\()*)(\[[^\]]+\]|[_=^]*[A-Ga-gz][,']*)(\d*(?:\/\d*)?)((?:-|\))*)/g;
+  const lines = abc.split('\n');
+  let first = true;
+  return lines.map(line => {
+    if (/^[A-Za-z]:/.test(line)) return line;
+    return line.split(/(\|\]|\|)/).map(seg => {
+      if (seg === '|' || seg === '|]' || !seg.trim()) return seg;
+      const units = []; let mm;
+      unitRe.lastIndex = 0;
+      while ((mm = unitRe.exec(seg))) units.push({ text: mm[0], rest: /z/.test(mm[2]) && !mm[2].startsWith('['), d: durOf(mm[3]) });
+      if (!units.length) return seg;
+      const total = units.reduce((a, u) => a + u.d, 0);
+      let pos = first && total < full - 1e-6 ? full - total : 0;   // a pick-up bar counts from the end
+      first = false;
+      let out = '';
+      units.forEach((u, i) => {
+        if (i > 0) {
+          const prev = units[i - 1], onBeat = Math.abs(pos / beat - Math.round(pos / beat)) < 1e-6;
+          const join = !onBeat && prev.d < beat && u.d < beat && !prev.rest && !u.rest;
+          out += join ? '' : ' ';
+        }
+        out += u.text; pos += u.d;
+      });
+      return ' ' + out + ' ';
+    }).join('');
+  }).join('\n');
+}
 function mountSight(el, st) {
   const sg = state.sight;
   let look = 0, lookT = 0, playing = false;
   const draw = () => {
     const g = sg.grade, list = window.SIGHT[g], i = clamp(sg.idx[g] || 0, 0, list.length - 1), ex = list[i];
-    el.innerHTML = `<div class="row"><div class="seg-ctl" id="sr-g">${[3, 4].map(v => `<button data-v="${v}" class="${v === g ? 'on' : ''}">Grade ${v}</button>`).join('')}</div>
-      <div class="seg-ctl" id="sr-i">${list.map((x, j) => `<button data-v="${j}" class="${j === i ? 'on' : ''}">${j + 1}${sg.played[g + '-' + j] ? ' ✓' : ''}</button>`).join('')}</div><span class="grow"></span>
+    el.innerHTML = `<div class="row"><span class="muted small">Grade</span><div class="seg-ctl" id="sr-g">${Object.keys(window.SIGHT).map(Number).map(v => `<button data-v="${v}" class="${v === g ? 'on' : ''}">${v}</button>`).join('')}</div>
+      <span class="muted small">Piece</span><div class="seg-ctl" id="sr-i">${list.map((x, j) => `<button data-v="${j}" class="${j === i ? 'on' : ''}">${j + 1}${sg.played[g + '-' + j] ? ' ✓' : ''}</button>`).join('')}</div><span class="grow"></span>
       <span class="muted small">${ex.tempo.beat === 'q.' ? '♩.' : '♩'} = ${ex.tempo.bpm}</span></div>
       <h2 style="margin:10px 0 0">${esc(ex.title)}</h2>
       <div class="score" id="sr-score"></div>
@@ -554,7 +590,7 @@ function mountSight(el, st) {
       <button class="primary" id="sr-next">${i < list.length - 1 ? 'Next exercise ›' : 'Done ✓'}</button></div>
       <p class="muted small" style="margin:6px 0 0">Use the 30 seconds to check the key, time signature and any shifts, try the hardest bar, then play it through without stopping. Listen afterwards, not before.</p>`;
     const w = $('#sr-score', el).clientWidth || 700;
-    const v = ABCJS.renderAbc($('#sr-score', el), ex.abc, { responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.3 : 1.05, add_classes: true, foregroundColor: 'currentColor', wrap: { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: w > 900 ? 4 : 2 }, paddingtop: 6, paddingbottom: 6 })[0];
+    const v = ABCJS.renderAbc($('#sr-score', el), beamAbc(ex.abc), { responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.3 : 1.05, add_classes: true, foregroundColor: 'currentColor', wrap: { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: w > 900 ? 4 : 2 }, paddingtop: 6, paddingbottom: 6 })[0];
     $('#sr-g', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; sg.grade = +b.dataset.v; save(); draw(); };
     $('#sr-i', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; sg.idx[g] = +b.dataset.v; save(); draw(); };
     $('#sr-next', el).onclick = () => { sg.played[g + '-' + i] = true; if (i < list.length - 1) sg.idx[g] = i + 1; else toast('All five done at grade ' + g); save(); draw(); };
@@ -1020,6 +1056,15 @@ function bindScaleOptions(root, D, onChange) {
   const so = $('#sc-opt', root); if (so) so.onchange = () => { state.fing.prefs[D.skey] = so.value; save(); onChange(); };
   const cl = $('#sc-clear', root); if (cl) cl.onclick = () => { delete state.fing.ov[D.skey]; save(); onChange(); };
 }
+// rough exam-style grade for a play-along, from intonation: each note scores 100% within 5¢, falling to 0 at 30¢
+// (a wrong note scores 0); the mean of the notes that were heard gives the grade
+function gradeRun(marks) {
+  const pts = marks.filter(m => m.dev != null).map(m => Math.abs(m.dev) > 50 ? 0 : clamp(1 - (Math.abs(m.dev) - 5) / 25, 0, 1));
+  const score = Math.round(pts.reduce((a, b) => a + b, 0) / Math.max(1, pts.length) * 100);
+  return { score, grade: score >= 85 ? 'Distinction' : score >= 70 ? 'Merit' : score >= 55 ? 'Pass' : 'Fail' };
+}
+const bestHtml = b => b ? `<span class="muted">Today’s best</span> <b class="gr ${b.grade[0].toLowerCase()}">${b.grade}</b> ${b.score}% <span class="muted">at ♩ ${b.bpm}</span>` : '';
+const pillBadge = b => b ? `<em class="gb ${b.grade[0].toLowerCase()}" title="Today’s best: ${b.grade} ${b.score}%">${b.grade[0]}</em>` : '';
 const SHORT = { major: 'Major', harmonic: 'Harm. minor', melodic: 'Mel. minor', natural: 'Nat. minor', chromatic: 'Chromatic', arpMajor: 'Major arp.', arpMinor: 'Minor arp.', arpMaj7: 'Maj 7th arp.', arpMin7: 'Min 7th arp.', arpDom7: 'Dom. 7th', arpDim7: 'Dim. 7th' };
 function mountScalesStep(el, ctx, st) {
   let opts = false, run = null;
@@ -1045,16 +1090,17 @@ function mountScalesStep(el, ctx, st) {
     const allDone = items.every(x => sc.done[x.type]);
     const last = sc.i === items.length - 1;
     const D = getScale(it.tonic, it.type, it.oct, it.start);
-    const bpm = tempoOf(it.type), tgt = targetOf2(it.type);
+    const bpm = tempoOf(it.type), tgt = targetOf2(it.type), bests = state.day.best || {}, best = bests[D.skey];
     el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
-      <div class="scales pills"><ol class="check" style="margin-right:40px">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[x.type] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}" title="${esc(x.label)}"><span class="b">${sc.done[x.type] ? '✓' : ''}</span><span>${SHORT[x.type] || esc(x.label)}</span></li>`).join('')}</ol>
+      <div class="scales pills"><ol class="check" style="margin-right:40px">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[x.type] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}" title="${esc(x.label)}"><span class="b">${sc.done[x.type] ? '✓' : ''}</span><span>${SHORT[x.type] || esc(x.label)}</span>${pillBadge(bests[getScale(x.tonic, x.type, x.oct, x.start).skey])}</li>`).join('')}</ol>
       <div><div class="score" id="sc-score"></div>
         <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
         <div class="playrow"><button class="primary" id="pa-go">${I.play} Play along</button>
           <button class="icon" id="pa-m" aria-label="Slower">−</button><span class="tempo" id="pa-bpm">♩ ${bpm}</span><button class="icon" id="pa-p" aria-label="Faster">+</button>
           <span class="muted small">target</span><input type="number" id="pa-tgt" value="${tgt}" min="30" max="240" style="width:72px" aria-label="Target tempo">
           <button class="sw ${P.guide ? 'on' : ''}" id="pa-guide" title="Plays each note with you. Intonation marks are less reliable while it plays."><span class="k"></span>Guide notes</button>
-          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : `${npbOf(it.type) === 3 ? 'Three' : 'Two'} notes to a beat after a one-bar count-in.`}</span></div>
+          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : `${npbOf(it.type) === 3 ? 'Three' : 'Two'} notes to a beat after a one-bar count-in.`}</span>
+          <span class="small" id="pa-best">${bestHtml(best)}</span></div>
         ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
     drawScore($('#sc-score', el), D, draw);
     $('.more', el).onclick = () => { opts = !opts; draw(); };
@@ -1077,6 +1123,8 @@ function mountScalesStep(el, ctx, st) {
     $('#pa-guide', el).onclick = e => { P.guide = !P.guide; e.currentTarget.classList.toggle('on', P.guide); save(); };
     $('#pa-go', el).onclick = () => { if (run) { stopRun(); setGo(false); $('#pa-res', el).textContent = 'Stopped.'; } else startRun(D, it); };
   };
+  const sc_i = () => state.day.scales.i;
+  const markPill = (i, b) => { const li = $$('.check li', el)[i]; if (!li) return; const old = $('.gb', li); if (old) old.remove(); li.insertAdjacentHTML('beforeend', pillBadge(b)); };
   const setGo = on => { const b = $('#pa-go', el); if (b) { b.innerHTML = on ? I.stop + ' Stop' : I.play + ' Play along'; b.classList.toggle('primary', !on); } };
   const startRun = async (D, it) => {
     if (!A.Mic.running && !(await startMic())) toast('Playing along without intonation marks');
@@ -1118,16 +1166,20 @@ function mountScalesStep(el, ctx, st) {
       if (run.marks.length === times.length && now > endT + lag + 0.1) {
         const n = run.marks.length, cnt = k => run.marks.filter(x => x.k === k).length, heard = n - cnt('none');
         const tgt = targetOf2(it.type);
-        let text;
-        if (!A.Mic.running || heard < n / 2) text = `Done at ♩ ${bpm}.${A.Mic.running ? ' Not enough was heard to mark the notes.' : ''}`;
+        let html;
+        if (!A.Mic.running || heard < n * 0.75) html = `Done at ♩ ${bpm}.${A.Mic.running ? ' Not enough was heard to grade it: play a little louder or move closer.' : ''}`;
         else {
-          const good = cnt('good'), pct = good / heard;
-          text = `${good} of ${heard} notes in tune · ${cnt('warn')} a little off · ${cnt('bad')} out.`;
-          if (pct >= 0.85 && bpm < tgt) { text += ` Ready for ♩ ${Math.min(tgt, bpm + 4)}.`; P.tempo[it.type] = Math.min(tgt, bpm + 4); $('#pa-bpm', el).textContent = '♩ ' + P.tempo[it.type]; }
-          else if (pct >= 0.85) text += ' At target tempo ✓';
+          const r = gradeRun(run.marks), best = (state.day.best = state.day.best || {})[D.skey];
+          const isBest = !best || r.score > best.score || (r.score === best.score && bpm > best.bpm);
+          if (isBest) state.day.best[D.skey] = { score: r.score, grade: r.grade, bpm };
+          html = `<b class="gr ${r.grade[0].toLowerCase()}">${r.grade}</b> ${r.score}% at ♩ ${bpm}${isBest && best ? ' · <b>new best today!</b>' : ''}<br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out`;
+          if (r.grade === 'Distinction' && bpm < tgt) { html += ` · ready for ♩ ${Math.min(tgt, bpm + 4)}`; P.tempo[it.type] = Math.min(tgt, bpm + 4); $('#pa-bpm', el).textContent = '♩ ' + P.tempo[it.type]; }
+          else if (r.grade === 'Distinction') html += ' · at target tempo ✓';
+          if (isBest) { const bb = $('#pa-best', el); if (bb) bb.innerHTML = bestHtml(state.day.best[D.skey]); }
+          markPill(sc_i(), state.day.best[D.skey]);
         }
-        P.last = { key: D.skey, text }; save();
-        res.textContent = text;
+        P.last = { key: D.skey, text: html }; save();
+        res.innerHTML = html;
         stopRun(true); setGo(false);
       }
     };
@@ -1282,5 +1334,5 @@ function vSettings(c) {
 ensureDay(); checkAway();
 go(location.hash.slice(1) || 'practice');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__app = { state, go, render, live, devShade, colors };
+window.__app = { state, go, render, live, devShade, colors, scaleItems, getScale, beamAbc };
 }
