@@ -54,8 +54,8 @@ const DEFAULT_STEPS = [
 const DEFAULT_SCALE_LIST = [
   { type: 'major', oct: 2, on: true }, { type: 'harmonic', oct: 2, on: true }, { type: 'melodic', oct: 2, on: true },
   { type: 'arpMajor', oct: 2, on: true }, { type: 'arpMinor', oct: 2, on: true },
-  { type: 'arpMaj7', oct: 2, on: true }, { type: 'arpMin7', oct: 2, on: true },
-  { type: 'arpDom7', oct: 2, on: false }, { type: 'arpDim7', oct: 2, on: false },
+  { type: 'arpDom7', oct: 2, on: true }, { type: 'arpDim7', oct: 2, on: true },
+  { type: 'arpMaj7', oct: 2, on: false }, { type: 'arpMin7', oct: 2, on: false },
   { type: 'natural', oct: 2, on: false }, { type: 'chromatic', oct: 1, on: false }
 ];
 // by Date.getDay(): 0 = Sunday. pts = loudness envelope 0..1 across one bow
@@ -98,6 +98,13 @@ state.tempo = state.tempo || {};
 state.stepTools = state.stepTools || {};
 state.droneNote = state.droneNote || {};
 state.scaleList = state.scaleList || DEFAULT_SCALE_LIST.map(x => ({ ...x }));
+if (!state.scaleListV) {   // switch to exam-style 7ths (dominant and diminished)
+  const order = DEFAULT_SCALE_LIST.map(x => x.type);
+  const by = Object.fromEntries(state.scaleList.map(x => [x.type, x]));
+  state.scaleList = order.map(t => Object.assign({ type: t, oct: 2 }, by[t] || {}, { on: (by[t] || DEFAULT_SCALE_LIST.find(x => x.type === t)).on }));
+  for (const x of state.scaleList) { if (x.type === 'arpDom7' || x.type === 'arpDim7') x.on = true; if (x.type === 'arpMaj7' || x.type === 'arpMin7') x.on = false; }
+  state.scaleListV = 2;
+}
 state.pieces = state.pieces || [
   { name: 'Vivaldi A minor (RV 356), 1st mvt', focus: 'Crisp Baroque articulation; clean fast shifts to 3rd position.' },
   { name: 'Vivaldi A minor (RV 356), 2nd mvt Largo', focus: 'Bar 2 shift into 5th; trills after the demisemiquavers; mf/p contrast beyond volume.' }
@@ -342,8 +349,8 @@ function practiceContext(st) {
   const pcOfName = t => { const p = S.parseName(t); return S.pcOf(p.li, p.acc); };
   if (st.kind === 'scales') {
     return {
-      drone: { key: st.id, get: () => pcOfName(currentScaleItem() ? currentScaleItem().tonic : state.settings.keyOfWeek), set: null, fixedLabel: 'follows the scale' },
-      lanes: () => { const i = currentScaleItem(); return i ? { tonic: i.tonic, mode: i.type === 'chromatic' ? 'chromatic' : S.TYPES[i.type].minor ? 'minor' : 'major' } : { tonic: state.settings.keyOfWeek, mode: 'major' }; }
+      drone: { key: st.id, get: () => { const i = currentScaleItem(); return pcOfName(i ? (i.lanes ? i.lanes.tonic : i.tonic) : state.settings.keyOfWeek); }, set: null, fixedLabel: 'follows the scale' },
+      lanes: () => { const i = currentScaleItem(); return i ? (i.lanes || { tonic: i.tonic, mode: i.type === 'chromatic' ? 'chromatic' : S.TYPES[i.type].minor ? 'minor' : 'major' }) : { tonic: state.settings.keyOfWeek, mode: 'major' }; }
     };
   }
   return {
@@ -697,8 +704,15 @@ function mountTrace(el, o) {
 function typeLabel(type) { const l = S.TYPES[type].label; return l.charAt(0).toLowerCase() + l.slice(1); }
 function scaleItems() {
   const kow = state.settings.keyOfWeek;
+  const key = S.bestSpelling(kow, false);
   return state.scaleList.filter(x => x.on).map(x => {
+    if (x.type === 'arpDom7') {   // exam style: the dominant 7th of the key, starting on its 5th
+      const d = S.spellDegrees(key, S.TYPES.major.asc)[4];
+      const tonic = S.LETTERS[d.li] + (d.acc > 0 ? '#'.repeat(d.acc) : 'b'.repeat(-d.acc));
+      return { ...x, tonic, lanes: { tonic: key, mode: 'major' }, label: 'Dominant 7th in ' + S.prettyName(key) + ' (from ' + S.prettyName(tonic) + ')' };
+    }
     const tonic = S.bestSpelling(kow, S.TYPES[x.type].minor);
+    if (x.type === 'arpDim7') return { ...x, tonic, lanes: { tonic, mode: 'chromatic' }, label: 'Diminished 7th on ' + S.prettyName(tonic) };
     return { ...x, tonic, label: S.prettyName(tonic) + ' ' + typeLabel(x.type) };
   });
 }

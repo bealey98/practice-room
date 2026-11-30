@@ -302,9 +302,12 @@
   function toAbc(notes, states, tonic, type, opts) {
     opts = opts || {};
     const T = TYPES[type];
-    const minor = T.minor;
-    const { sig } = keySignature(tonic, minor && type !== 'chromatic');
-    let head = 'X:1\nM:none\nL:1/8\nK:' + abcKey(tonic, minor && type !== 'chromatic') + '\n';
+    let minor = T.minor && type !== 'chromatic';
+    let keyT = tonic;
+    if (type === 'arpDom7') { const f = spellDegrees(tonic, TYPES.major.asc)[3]; keyT = LETTERS[f.li] + (f.acc > 0 ? '#'.repeat(f.acc) : 'b'.repeat(-f.acc)); minor = false; }
+    if (type === 'arpDim7') minor = true;
+    const { sig } = keySignature(keyT, minor);
+    let head = 'X:1\nM:none\nL:1/8\nK:' + abcKey(keyT, minor) + '\n';
     let body = '';
     const spans = [];
     let cur = {};
