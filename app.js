@@ -383,7 +383,7 @@ function vPractice(c) {
   if (st.kind === 'pieces') mountPieces($('#m-pieces'));
   if (on.includes('metro')) mountMetro($('#p-metro'), { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
   if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
-  if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, fill: !!staged, compact: !!staged && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: st.kind !== 'scales' && st.kind !== 'vibrato' });
+  if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: !!staged, compact: !!staged && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: st.kind !== 'scales' && st.kind !== 'vibrato' });
   // tool switches along the bottom
   const dock = $('#dock');
   if (tools.length) {
@@ -409,9 +409,13 @@ function practiceContext(st) {
       lanes: () => { const i = currentScaleItem(); return i ? (i.lanes || { tonic: i.tonic, mode: i.type === 'chromatic' ? 'chromatic' : S.TYPES[i.type].minor ? 'minor' : 'major' }) : { tonic: state.settings.keyOfWeek, mode: 'major' }; }
     };
   }
+  // in real music accidentals turn up all the time, so the trace aims at the nearest semitone (the key only sets
+  // what just intonation is measured from)
+  const chrom = ['pieces', 'study', 'sight'].includes(st.kind);
   return {
     drone: { key: st.id, get: () => state.droneNote[st.id] != null ? state.droneNote[st.id] : pcOfName(state.settings.keyOfWeek), set: v => { state.droneNote[st.id] = v; save(); } },
-    lanes: () => state.ui.traceKey
+    lanes: chrom ? () => ({ tonic: state.ui.traceKey.tonic, mode: 'chromatic' }) : () => state.ui.traceKey,
+    chromOnly: chrom
   };
 }
 
@@ -792,6 +796,8 @@ function micGate(slot, onReady) {
 /* ================= trace ================= */
 const live = [];
 let rec = null;
+// notes the scales play-along expects (times on the audio clock), drawn on the trace as targets
+let paGuide = null;
 A.Mic.on(ev => {
   if (ev.gated) return;   // a metronome tick was reaching the mic: leave a short gap rather than a wrong reading
   const prev = A.Mic._prev; A.Mic._prev = ev.midi;
@@ -862,8 +868,8 @@ function mountTrace(el, o) {
   const head = () => {
     const L = o.lanes();
     el.innerHTML = `<div class="tracep"><div class="hdr">
-      ${o.keyPick ? `<select id="tr-key" aria-label="Key">${(L.mode === 'minor' ? MIN_KEYS : MAJ_KEYS).map(k => `<option value="${k}" ${k === L.tonic ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select>
-        <div class="seg-ctl" id="tr-mode">${['major', 'minor', 'chromatic'].map(k => `<button data-v="${k}" class="${k === L.mode ? 'on' : ''}">${k === 'chromatic' ? 'Chrom.' : k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : (o.compact ? '<b class="small">Trace</b>' : `<span class="muted small">${o.vibrato ? 'Vibrato view' : 'Lanes: ' + S.prettyName(L.tonic) + ' ' + L.mode}</span>`)}
+      ${o.keyPick ? `<select id="tr-key" aria-label="Key" title="${o.chromOnly ? 'Key: just intonation is measured from its keynote' : 'Key'}">${(L.mode === 'minor' ? MIN_KEYS : MAJ_KEYS).map(k => `<option value="${k}" ${k === L.tonic ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select>
+        ${o.chromOnly ? (o.compact ? '' : '<span class="muted small">Nearest semitone</span>') : `<div class="seg-ctl" id="tr-mode">${['major', 'minor', 'chromatic'].map(k => `<button data-v="${k}" class="${k === L.mode ? 'on' : ''}">${k === 'chromatic' ? 'Chrom.' : k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>`}` : (o.compact ? '<b class="small">Trace</b>' : `<span class="muted small">${o.vibrato ? 'Vibrato view' : 'Lanes: ' + S.prettyName(L.tonic) + ' ' + L.mode}</span>`)}
       <span class="grow"></span>
       ${o.vibrato ? '' : o.compact ? `<button id="tr-tun1" title="Tuning of the lanes: tap to switch">${just() ? 'Just' : 'Equal'}</button>` : `<div class="seg-ctl" id="tr-tun"><button data-v="just" class="${just() ? 'on' : ''}">Just</button><button data-v="et" class="${just() ? '' : 'on'}">Equal</button></div>`}
       <button class="icon" id="tr-blind" aria-label="Blind mode">${blind ? I.eyeoff : I.eye}</button>
@@ -905,7 +911,7 @@ function mountTrace(el, o) {
     if (!W || !H) return;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const win = o.vibrato ? 4 : (W < 600 ? 5 : 8);
+    const win = o.vibrato ? 4 : paGuide && !review ? (W < 600 ? 3.5 : 6) : (W < 600 ? 5 : 8);
     const now = A.getCtx().currentTime;
     let data, tEnd, toff = 0;
     if (review) {
@@ -914,12 +920,17 @@ function mountTrace(el, o) {
       const tl = $('#rv-time', el); if (tl) tl.textContent = fmt(review.cursor) + ' / ' + fmt(review.dur);
     } else if (rec && rec.owner === el) { data = rec.data; tEnd = now - rec.start; toff = rec.start; }
     else { data = live; tEnd = live.length ? Math.max(live[live.length - 1].t, now - 0.05) : now; }
-    const tStart = tEnd - win;
+    // during a scales play-along, look ahead: "now" sits two-thirds across and the coming notes show to its right
+    const lag = A.Mic.lag();
+    const G = !o.vibrato && !review && !(rec && rec.owner === el) && paGuide && now < paGuide.end + lag + 2 ? paGuide : null;
+    let tView = tEnd;
+    if (G) tView = now + win * 0.34;
+    const tStart = tView - win;
     const x = t => (t - tStart) / win * (W - 64);
     const hide = blind && !review;
     const hud = $('.hud', el);
     // faint one-second lines (every 5th a little stronger), unless metronome beats are drawn instead
-    for (let sec = Math.ceil(tStart); sec <= tEnd; sec++) {
+    for (let sec = Math.ceil(tStart); sec <= tView; sec++) {
       const xx = x(sec); g.strokeStyle = col.mute; g.globalAlpha = 0.32; g.lineWidth = 1; g.setLineDash([2, 4]);
       g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, H); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
     }
@@ -969,7 +980,11 @@ function mountTrace(el, o) {
     }
     const L = o.lanes(), info = laneInfo(L.tonic, L.mode), J = just();
     const recent = data.filter(d => d.midi != null && d.t > tEnd - (review ? win : 1.5) && d.t <= tEnd).map(d => d.midi).sort((a, b) => a - b);
-    const want = recent.length ? recent[recent.length >> 1] : (center == null ? 67 : center);
+    let want = recent.length ? recent[recent.length >> 1] : (center == null ? 67 : center);
+    if (G) {   // follow the music: centre on the notes due around now
+      const near = G.notes.filter(n => n.t1 + lag > now - 0.6 && n.t0 + lag < now + 1.2);
+      if (near.length) want = near.reduce((a, n) => a + n.tgt, 0) / near.length;
+    }
     center = center == null ? want : center + (want - center) * 0.08;
     const span = H < 260 ? 7 : H < 360 ? 9 : 13, lo = center - span / 2, hi = center + span / 2;
     const y = m => H - (m - lo) / (hi - lo) * H;
@@ -979,6 +994,25 @@ function mountTrace(el, o) {
       else { g.strokeStyle = col.line; g.lineWidth = 1; g.setLineDash([3, 5]); }
       g.beginPath(); g.moveTo(0, ty); g.lineTo(W - 56, ty); g.stroke(); g.setLineDash([]);
       if (inS || L.mode === 'chromatic') { g.fillStyle = deg === 0 ? col.acc : col.mute; g.fillText(info.name(((m % 12) + 12) % 12) + (Math.floor(m / 12) - 1), W - 50, ty); }
+    }
+    if (G) {
+      // target notes as bars at their pitch and time; coloured by how close you were once they've been marked
+      const bh = Math.max(10, Math.min(18, Math.abs(y(0.2) - y(0))));
+      for (const n of G.notes) {
+        const a = x(n.t0 + lag), b = x(n.t1 + lag) - 2;
+        if (b < 0 || a > W - 56) continue;
+        const yy = y(n.tgt), isCur = now >= n.t0 + lag && now < n.t1 + lag;
+        g.fillStyle = n.marked ? devShade(n.dev, col) : col.acc;
+        g.globalAlpha = n.marked ? 0.55 : isCur ? 0.8 : 0.45;
+        const r = Math.min(bh / 2, Math.max(1, (b - a) / 2));
+        g.beginPath(); g.roundRect ? g.roundRect(a, yy - bh / 2, Math.max(2, b - a), bh, r) : g.rect(a, yy - bh / 2, Math.max(2, b - a), bh); g.fill();
+        if (isCur) { g.globalAlpha = 0.9; g.strokeStyle = col.acc; g.lineWidth = 1.5; g.stroke(); }
+        g.globalAlpha = 1;
+      }
+      // the count-in, then a line marking now
+      const nx = x(now); g.strokeStyle = col.ink; g.globalAlpha = 0.5; g.lineWidth = 1.5;
+      g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke(); g.globalAlpha = 1;
+      if (now < G.notes[0].t0 + lag) { g.fillStyle = col.acc; g.font = '600 15px system-ui,sans-serif'; g.fillText('Get ready…', Math.min(nx + 10, W - 150), 16); g.font = '13px system-ui,sans-serif'; }
     }
     if (!hide) {
       g.lineWidth = 3.5; g.lineCap = 'round'; let pp = null;
@@ -1078,7 +1112,7 @@ function mountScalesStep(el, ctx, st) {
     if (metroOwner === st.id) A.Metro.stop();
     const p = $('#p-metro'); if (p && p._redraw) p._redraw();
     if (!keepMarks) run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none'); e.style.color = ''; });
-    run = null;
+    paGuide = null; run = null;
   };
   cleanup.push(() => stopRun(true));
   const draw = () => {
@@ -1144,6 +1178,7 @@ function mountScalesStep(el, ctx, st) {
     const pcol = colors();
     setGo(true);
     const res = $('#pa-res', el), endT = times[times.length - 1] + durs[durs.length - 1];
+    paGuide = { notes: D.notes.map((n, i) => ({ t0: times[i], t1: times[i] + durs[i], tgt: targetOf(n.midi, info, J), m: n.midi, dev: null })), start: t0 - count * beat, end: endT, info };
     const loop = () => {
       if (!run) return;
       run.raf = requestAnimationFrame(loop);
@@ -1161,6 +1196,7 @@ function mountScalesStep(el, ctx, st) {
         let k = 'none', dev = null;
         if (A.Mic.running && got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[i].midi, info, J)) * 100; k = Math.abs(dev) > 50 ? 'bad' : devColor(dev); }
         run.marks.push({ k, dev });
+        if (paGuide && paGuide.notes[i]) paGuide.notes[i].dev = Math.abs(dev) > 50 ? 99 : dev, paGuide.notes[i].marked = true;
         if (run.els[i]) { run.els[i].classList.remove('pa-cur'); run.els[i].classList.add('pa-' + k); if (dev != null) run.els[i].style.color = devShade(Math.abs(dev) > 50 ? 99 : dev, pcol); }
       }
       if (run.marks.length === times.length && now > endT + lag + 0.1) {

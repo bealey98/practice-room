@@ -1,5 +1,5 @@
 /* Offline cache for Practice Room */
-const CACHE = 'practice-room-v11';
+const CACHE = 'practice-room-v12';
 const FILES = ['./', 'index.html', 'app.js', 'audio.js', 'scales.js', 'sight.js', 'abcjs-basic-min.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'samples/cello-53.mp3', 'samples/cello-57.mp3', 'samples/cello-60.mp3', 'samples/cello-64.mp3', 'samples/cello-67.mp3', 'samples/cello-71.mp3', 'samples/cello-74.mp3', 'samples/cello-77.mp3'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
