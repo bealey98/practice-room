@@ -22,9 +22,50 @@
       const wet = ctx.createGain(); wet.gain.value = 0.22;
       wetIn = ctx.createGain();
       wetIn.connect(conv); conv.connect(lp); lp.connect(wet); wet.connect(master);
+      setTimeout(loadBank, 0);
     }
     if (ctx.state !== 'running') ctx.resume().catch(() => {});
     return ctx;
+  }
+
+  /* sampled cello section (VSCO 2 Community Edition, CC0): seamless 4.5 s loops, tuned at A = 440 */
+  const CELLO = [{"midi": 53, "cents": 1.2, "file": "samples/cello-53.mp3"}, {"midi": 57, "cents": -0.6, "file": "samples/cello-57.mp3"}, {"midi": 60, "cents": 0.2, "file": "samples/cello-60.mp3"}, {"midi": 64, "cents": -0.9, "file": "samples/cello-64.mp3"}, {"midi": 67, "cents": 1.2, "file": "samples/cello-67.mp3"}, {"midi": 71, "cents": -0.6, "file": "samples/cello-71.mp3"}, {"midi": 74, "cents": 0.6, "file": "samples/cello-74.mp3"}, {"midi": 77, "cents": 0.6, "file": "samples/cello-77.mp3"}];
+  let bank = null, bankP = null;
+  function loadBank() {
+    if (bank) return Promise.resolve(bank);
+    if (bankP) return bankP;
+    const c = getCtx();
+    bankP = Promise.all(CELLO.map(sm => fetch(sm.file).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then(ab => new Promise((res, rej) => { const pr = c.decodeAudioData(ab, res, rej); if (pr && pr.then) pr.then(res, rej); })).then(b => { sm.buf = b; })))
+      .then(() => { bank = CELLO; return bank; }).catch(() => { bankP = null; return null; });
+    return bankP;
+  }
+  function sampleFor(freq) {
+    let best = null, bd = 1e9;
+    for (const sm of bank) { const sf = 440 * Math.pow(2, (sm.midi - 69 + sm.cents / 100) / 12); const d = Math.abs(Math.log2(freq / sf)); if (d < bd) { bd = d; best = { sm, sf }; } }
+    return best;
+  }
+  function makeSampleVoice(freq, out, level, sched) {
+    const c = getCtx();
+    const { sm, sf } = sampleFor(freq);
+    const src = c.createBufferSource(); src.buffer = sm.buf; src.loop = true; src.playbackRate.value = freq / sf;
+    const g = c.createGain(); g.gain.value = 0;
+    src.connect(g); g.connect(out);
+    const offset = Math.random() * sm.buf.duration;
+    if (sched) {
+      const t = sched.start, e = sched.start + sched.dur;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + 0.06);
+      g.gain.setValueAtTime(level, e); g.gain.linearRampToValueAtTime(0, e + 0.15);
+      src.start(t, offset); src.stop(e + 0.3);
+      return null;
+    }
+    src.start(c.currentTime, offset);
+    const t = c.currentTime; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + 0.6);
+    return {
+      setFreq(f) { src.playbackRate.setTargetAtTime(f / sf, c.currentTime, 0.03); },
+      setLevel(l) { g.gain.cancelScheduledValues(c.currentTime); g.gain.setTargetAtTime(l, c.currentTime, 0.08); },
+      stop(rel = 0.4) { const now = c.currentTime; g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.linearRampToValueAtTime(0, now + rel); try { src.stop(now + rel + 0.05); } catch (e) {} setTimeout(() => g.disconnect(), rel * 1000 + 200); }
+    };
   }
 
   let aRef = 440;
@@ -51,6 +92,7 @@
   // A single sustained voice with body resonances; returns {setFreq, stop}
   function makeVoice(freq, timbre, out, level, sched) {
     const c = getCtx();
+    if (timbre === 'cello' && bank) return makeSampleVoice(freq, out, level * 1.6, sched);
     const g = c.createGain(); g.gain.value = 0;
     let chain = g;
     const nodes = [];
@@ -116,6 +158,10 @@
       const lv = this.level();
       this.voices = this.notes.map((m, i) => makeVoice(freqOf(m), this.timbre, this.bus, lv * (i === 0 ? 1 : 0.7)));
       this.playing = true;
+      if (this.timbre === 'cello' && !bank) {
+        const want = this.notes.join(',');
+        loadBank().then(b => { if (b && this.playing && this.timbre === 'cello' && this.notes.join(',') === want) this.start(this.notes, 'cello', this.volume); });
+      }
     },
     level() { return 0.32 * this.volume / Math.sqrt(Math.max(1, this.notes.length)); },
     setVolume(v) { this.volume = v; const lv = this.level(); this.voices.forEach((vo, i) => vo.setLevel(lv * (i === 0 ? 1 : 0.7))); },
@@ -273,5 +319,5 @@
     }
   };
 
-  root.Audio2 = { getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, yin, get aRef() { return aRef; } };
+  root.Audio2 = { loadBank, getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, yin, get aRef() { return aRef; } };
 })(window);

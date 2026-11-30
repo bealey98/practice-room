@@ -62,8 +62,8 @@ const DEFAULT_SCALE_LIST = [
 const TONE = [
   { name: 'The Hourglass', shape: 'f > pp < f', how: 'Start full, hollow the middle of the stroke to a whisper, then bloom again into the turn.', pts: [[0, .85], [.5, .08], [1, .85]] },
   { name: 'The Diamond', shape: 'pp < ff > pp', how: 'Swell by speeding the bow and drifting toward the bridge; taper by lightening and drifting toward the fingerboard.', pts: [[0, .08], [.5, 1], [1, .08]] },
-  { name: 'The Ramp', shape: 'pp < ff', how: 'Start near the fingerboard with a slow bow; add weight and speed while moving toward the bridge.', pts: [[0, .06], [1, 1]] },
-  { name: 'The Bell', shape: 'ff > pp', how: 'A clean, ringing attack with no crunch: release weight at once, then lift gradually into silence.', pts: [[0, 1], [.06, .82], [1, .03]] },
+  { name: 'The Ramp', shape: 'pp < ff', how: 'Start near the fingerboard with a slow bow; add weight and speed while moving toward the bridge.', pts: [[0, .06], [.55, .4], [1, 1]] },
+  { name: 'The Bell', shape: 'ff > pp', how: 'A clean, ringing attack with no crunch: release weight at once, then lift gradually into silence.', pts: [[0, 1], [.12, .7], [.5, .25], [1, .03]] },
   { name: 'The Organ Tone', shape: 'mf = mf', how: 'Transfer weight into the index finger toward the tip and lighten at the frog, so the volume never sags or bulges.', pts: [[0, .55], [1, .55]] },
   { name: 'The Wave', shape: 'p < f > p < f > p', how: 'Two blooms in one 8-beat bow, using small wrist and finger pulses rather than the arm.', pts: [[0, .15], [.25, .85], [.5, .15], [.75, .85], [1, .15]] },
   { name: 'The Terrace', shape: 'ff | pp', how: 'An instant step at the bow’s midpoint: drop the weight and move toward the fingerboard without stopping the hair.', pts: [[0, .95], [.5, .95], [.5, .14], [1, .14]] }
@@ -365,9 +365,25 @@ function mountTone(el) {
   const draw = () => {
     const t = TONE[day];
     const W = 600, H = 170, mid = H / 2;
-    const top = t.pts.map(([x, y]) => [20 + x * (W - 40), mid - y * (mid - 12)]);
-    const bot = t.pts.map(([x, y]) => [20 + x * (W - 40), mid + y * (mid - 12)]).reverse();
-    const d = 'M' + top.concat(bot).map(p => p.map(v => v.toFixed(1)).join(',')).join('L') + 'Z';
+    const X = x => 20 + x * (W - 40), amp = mid - 12;
+    const curve = sign => {   // smooth envelope through the shape's points; vertical steps stay crisp
+      const P = t.pts.map(([x, y]) => [X(x), mid + sign * y * amp]);
+      let d = '';
+      for (let i = 0; i < P.length - 1; i++) {
+        const p0 = P[i - 1] || P[i], p1 = P[i], p2 = P[i + 1], p3 = P[i + 2] || P[i + 1];
+        if (Math.abs(p2[0] - p1[0]) < 0.5) { d += ` L${p2[0].toFixed(1)},${p2[1].toFixed(1)}`; continue; }
+        const k = (a, b) => (Math.abs(b[0] - a[0]) < 0.5 ? [0, 0] : [(b[0] - a[0]) / 6, (b[1] - a[1]) / 6]);
+        const vert = (a, b) => Math.abs(a[0] - b[0]) < 0.5 && a !== b;
+        const t1 = vert(p0, p1) ? [0, 0] : k(p0, p2), t2 = vert(p2, p3) ? [0, 0] : k(p1, p3);
+        d += ` C${(p1[0] + t1[0]).toFixed(1)},${(p1[1] + t1[1]).toFixed(1)} ${(p2[0] - t2[0]).toFixed(1)},${(p2[1] - t2[1]).toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+      }
+      return { start: P[0], d };
+    };
+    const up = curve(-1), dn = curve(1);
+    const rev = t.pts.slice().reverse().map(([x, y]) => [x, y]);
+    const dnRev = (() => { const save = t.pts; t.pts = rev; const r = curve(1); t.pts = save; return r; })();
+    const d = `M${up.start[0].toFixed(1)},${up.start[1].toFixed(1)}${up.d} L${dnRev.start[0].toFixed(1)},${dnRev.start[1].toFixed(1)}${dnRev.d} Z`;
+    void dn;
     el.innerHTML = `<div class="row"><div class="grow"><div class="muted small">${day === weekday() ? 'Today’s shape' : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day] + '’s shape'}</div><h2>${t.name}</h2></div>
       <button class="icon" id="tn-prev" aria-label="Previous shape">‹</button><button class="icon" id="tn-next" aria-label="Next shape">›</button></div>
       <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Dynamic shape ${esc(t.shape)}"><line x1="20" x2="${W - 20}" y1="${mid}" y2="${mid}" stroke="var(--line)" stroke-width="2"/>
@@ -492,21 +508,47 @@ function mountTuner(el) {
     <div class="muted small">Reference tones · A = ${state.settings.aRef} Hz</div></div>`;
   $$('.strings button', el).forEach(b => b.onclick = () => { const i = +b.dataset.s; refTone(refOn === i ? null : i); $$('.strings button', el).forEach(x => x.classList.toggle('on', +x.dataset.s === refOn)); });
   micGate($('#tu-mic', el), () => {});
-  let sm = null, last = 0, inTuneSince = 0;
+  // Smoothing: a rolling median over the last 0.35 s (ignores glitches and averages out vibrato), which snaps
+  // to a new value straight away when several fresh readings agree on a real change of pitch or note.
+  const WIN = 0.35, BIG = 12;
+  let buf = [], note = null, pend = null, pendN = 0, shown = null, last = 0, inTuneSince = 0, lastText = 0;
+  const median = a => { const b = a.slice().sort((x, y) => x - y); return b[b.length >> 1]; };
   const off = A.Mic.on(ev => {
     const dot = $('#tu-dot', el); if (!dot) return;
-    if (ev.midi == null) { if (performance.now() - last > 900) { $('#tu-note', el).textContent = ''; $('#tu-cents', el).textContent = 'Play an open string'; $('#tu-cents', el).setAttribute('fill', 'var(--mute)'); dot.setAttribute('opacity', .25); $('#tu-glow', el).setAttribute('opacity', 0); inTuneSince = 0; } return; }
-    last = performance.now();
-    const n = Math.round(ev.midi), c = (ev.midi - n) * 100;
-    sm = sm == null || Math.abs(sm - c) > 30 ? c : sm * 0.75 + c * 0.25;
-    const [x, y] = pt(sm, R - 34);
+    const now = performance.now();
+    if (ev.midi == null) {
+      if (now - last > 700) { $('#tu-note', el).textContent = ''; $('#tu-cents', el).textContent = 'Play an open string'; $('#tu-cents', el).setAttribute('fill', 'var(--mute)'); dot.setAttribute('opacity', .25); $('#tu-glow', el).setAttribute('opacity', 0); inTuneSince = 0; note = null; buf = []; shown = null; }
+      return;
+    }
+    last = now;
+    const n = Math.round(ev.midi);
+    if (note == null) { note = n; buf = []; }
+    else if (n !== note) {
+      // a different note must be confirmed by 3 readings in a row before the display switches
+      if (pend === n) pendN++; else { pend = n; pendN = 1; }
+      if (pendN < 3) return;
+      note = n; buf = []; shown = null; pend = null;
+    } else pend = null;
+    const c = (ev.midi - note) * 100;
+    buf.push({ t: ev.t, c });
+    while (buf.length && ev.t - buf[0].t > WIN) buf.shift();
+    let target = median(buf.map(b => b.c));
+    const recent = buf.slice(-4).map(b => b.c);
+    if (recent.length === 4 && Math.abs(median(recent) - target) > BIG && Math.max(...recent) - Math.min(...recent) < BIG) {
+      buf = buf.slice(-4); target = median(recent);          // a deliberate change: follow it immediately
+    }
+    shown = shown == null ? target : shown + (target - shown) * 0.35;   // gentle easing so the dot glides
+    const [x, y] = pt(shown, R - 34);
     dot.setAttribute('cx', x.toFixed(1)); dot.setAttribute('cy', y.toFixed(1)); dot.setAttribute('opacity', 1);
-    const good = Math.abs(sm) <= 5, col = good ? 'var(--good)' : sm < 0 ? 'var(--flat)' : 'var(--sharp)';
+    const good = Math.abs(shown) <= 5, col = good ? 'var(--good)' : shown < 0 ? 'var(--flat)' : 'var(--sharp)';
     dot.setAttribute('fill', col);
-    $('#tu-note', el).textContent = PC_NAMES[((n % 12) + 12) % 12];
-    $('#tu-cents', el).textContent = good ? 'in tune' : (sm > 0 ? '+' : '−') + Math.abs(sm).toFixed(0) + ' cents';
-    $('#tu-cents', el).setAttribute('fill', col);
-    if (good) { inTuneSince = inTuneSince || performance.now(); const held = Math.min(1, (performance.now() - inTuneSince) / 2500); const g = $('#tu-glow', el); g.setAttribute('opacity', (0.12 + 0.3 * held).toFixed(2)); g.setAttribute('r', (56 + 18 * held).toFixed(1)); }
+    $('#tu-note', el).textContent = PC_NAMES[((note % 12) + 12) % 12];
+    if (now - lastText > 150) {   // the number changes at most ~7 times a second so it can be read
+      lastText = now;
+      $('#tu-cents', el).textContent = good ? 'in tune' : (shown > 0 ? '+' : '−') + Math.abs(shown).toFixed(0) + ' cents';
+      $('#tu-cents', el).setAttribute('fill', col);
+    }
+    if (good) { inTuneSince = inTuneSince || now; const held = Math.min(1, (now - inTuneSince) / 2500); const g = $('#tu-glow', el); g.setAttribute('opacity', (0.12 + 0.3 * held).toFixed(2)); g.setAttribute('r', (56 + 18 * held).toFixed(1)); }
     else { inTuneSince = 0; $('#tu-glow', el).setAttribute('opacity', 0); }
   });
   cleanup.push(off);
@@ -907,6 +949,7 @@ function vSettings(c) {
       <div><b>Backup</b><p class="muted small" style="margin:4px 0 8px">Everything is stored on this device only.</p>
         <div class="row"><button id="st-copy">Copy backup</button><button id="st-dl">Download backup</button><button id="st-pick">Restore from file</button><input type="file" id="st-file" accept=".json,application/json" hidden></div>
         <textarea id="st-text" placeholder="Or paste backup text here" style="margin-top:8px"></textarea><button id="st-restore" style="margin-top:8px">Restore pasted backup</button></div>
+      <p class="muted small" style="margin:0">Cello drone samples: VSCO 2 Community Edition (public domain, CC0).</p>
       <div><b>Recent days</b>${state.history.length ? `<ol class="mlist">${state.history.slice(0, 10).map(h => `<li style="grid-template-columns:minmax(0,1fr) auto;cursor:default"><span>${esc(new Date(h.date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${h.steps.filter(x => x.done).length}/${h.steps.length} sections</span><span class="t">${fmt(h.steps.reduce((a, x) => a + x.el, 0))}</span></li>`).join('')}</ol>` : '<p class="muted small">Finished days appear here.</p>'}</div>
     </div></details></div>`;
   const segOn = (id, fn) => { $('#' + id).onclick = e => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); save(); render(); } }; };
