@@ -180,26 +180,33 @@
 
   /* ---------- metronome ---------- */
   const Metro = {
-    on: false, bpm: 80, beats: 4, sub: 1, accent: true, ramp: null, onTick: null, beatLog: [], muted: false,
+    on: false, bpm: 80, beats: 4, sub: 1, accent: true, ramp: null, onTick: null, beatLog: [], clickLog: [], muted: false,
     _next: 0, _beat: 0, _subi: 0, _bar: 0, _timer: null,
     start(cfg) {
       const c = getCtx();
       Object.assign(this, cfg || {});
-      this.on = true; this._beat = 0; this._subi = 0; this._bar = 0; this.beatLog = []; this._count = 0;
+      this.on = true; this.clickLog = []; this._beat = 0; this._subi = 0; this._bar = 0; this.beatLog = []; this._count = 0;
       this._next = c.currentTime + 0.08;
       clearInterval(this._timer);
       this._timer = setInterval(() => this._schedule(), 25);
     },
     stop() { this.on = false; clearInterval(this._timer); },
+    // an unpitched tick (band-passed noise) so the pitch detector can't mistake it for a note
     _click(t, kind) {
       const c = ctx;
-      const o = c.createOscillator(), g = c.createGain();
-      o.type = 'triangle';
-      o.frequency.value = kind === 2 ? 1760 : kind === 1 ? 1320 : 990;
-      const peak = kind === 0 ? 0.18 : 0.45;
-      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.002);
-      g.gain.exponentialRampToValueAtTime(0.0005, t + (kind === 0 ? 0.03 : 0.05));
-      o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.07);
+      if (!this._noise) {
+        const n = Math.round(c.sampleRate * 0.05), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+        this._noise = b;
+      }
+      const src = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
+      src.buffer = this._noise;
+      bp.type = 'bandpass'; bp.frequency.value = kind === 2 ? 4200 : kind === 1 ? 3000 : 2400; bp.Q.value = 1.4;
+      const peak = kind === 0 ? 0.35 : kind === 2 ? 1.2 : 0.9;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.001);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (kind === 0 ? 0.018 : 0.03));
+      src.connect(bp); bp.connect(g); g.connect(master); src.start(t); src.stop(t + 0.05);
+      this.clickLog.push({ t, seen: false }); if (this.clickLog.length > 48) this.clickLog.shift();
     },
     _schedule() {
       const c = ctx;
@@ -258,9 +265,11 @@
   }
 
   const Mic = {
-    stream: null, src: null, analyser: null, buf: null, listeners: new Set(), running: false, _raf: 0,
+    stream: null, src: null, analyser: null, hf: null, buf: null, hbuf: null, listeners: new Set(), running: false, _raf: 0,
     recorder: null, chunks: [], lastPitch: null,
-    aec: false,
+    aec: false, gate: true,
+    // how long after a click is scheduled it reaches the analyser (output + input latency); learnt from the clicks themselves
+    lags: [], clickLag: null, _hfHist: [],
     async restart(aec) { this.aec = !!aec; if (this.running) { this.stop(); await this.start(); } },
     async start() {
       if (this.running) return true;
@@ -268,9 +277,14 @@
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: this.aec, noiseSuppression: false, autoGainControl: false } });
       this.src = c.createMediaStreamSource(this.stream);
       const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 150;
-      this.analyser = c.createAnalyser(); this.analyser.fftSize = 4096;
+      this.analyser = c.createAnalyser(); this.analyser.fftSize = 2048;
       this.src.connect(hp); hp.connect(this.analyser);
-      this.buf = new Float32Array(2048);
+      // a high band (above most violin energy) to spot metronome ticks arriving at the mic
+      const hp2 = c.createBiquadFilter(); hp2.type = 'highpass'; hp2.frequency.value = 2200; hp2.Q.value = 0.7;
+      const hp3 = c.createBiquadFilter(); hp3.type = 'highpass'; hp3.frequency.value = 2200; hp3.Q.value = 0.7;
+      this.hf = c.createAnalyser(); this.hf.fftSize = 512;
+      this.src.connect(hp2); hp2.connect(hp3); hp3.connect(this.hf);
+      this.buf = new Float32Array(2048); this.hbuf = new Float32Array(512);
       this.running = true;
       const loop = () => {
         if (!this.running) return;
@@ -285,17 +299,57 @@
       if (this.stream) this.stream.getTracks().forEach(t => t.stop());
       this.stream = null;
     },
+    lag() {
+      if (this.clickLag != null) return this.clickLag;
+      return (ctx && (ctx.outputLatency || ctx.baseLatency) || 0.02) + 0.03;
+    },
+    // learn the click-to-mic delay: for each click, the loudest high-band moment in the 0.4 s after it
+    _learn(now) {
+      const H = this._hfHist;
+      for (const ck of Metro.clickLog) {
+        if (ck.seen || now - ck.t < 0.45) continue;
+        ck.seen = true;
+        const w = H.filter(h => h.t >= ck.t && h.t <= ck.t + 0.4);
+        if (w.length < 8) continue;
+        let mx = w[0]; for (const h of w) if (h.e > mx.e) mx = h;
+        const es = w.map(h => h.e).sort((a, b) => a - b), med = es[es.length >> 1];
+        if (mx.e < 0.002 || mx.e < med * 3) continue;
+        this.lags.push(mx.t - ck.t); if (this.lags.length > 9) this.lags.shift();
+        if (this.lags.length >= 3) { const l = this.lags.slice().sort((a, b) => a - b); this.clickLag = l[l.length >> 1]; }
+      }
+    },
+    // true when the newest pitch frame (the last ~43 ms) overlaps a click as heard by the mic
+    _clicked(now) {
+      if (!this.gate || (!Metro.on && !Metro.clickLog.length)) return false;
+      const L = this.lag(), sure = this.clickLag != null;
+      const before = sure ? 0.015 : 0.035, after = (sure ? 0.075 : 0.11);
+      for (let i = Metro.clickLog.length - 1; i >= 0; i--) {
+        const c = Metro.clickLog[i].t + L;
+        if (now >= c - before && now <= c + after) return true;
+        if (c + after < now - 0.5) break;
+      }
+      return false;
+    },
     _tick() {
       const a = this.analyser; if (!a) return;
+      const now = ctx.currentTime;
       a.getFloatTimeDomainData(this.buf);
       let s = 0; for (let i = 0; i < this.buf.length; i++) s += this.buf[i] * this.buf[i];
       const rms = Math.sqrt(s / this.buf.length);
+      if (Metro.clickLog.length && !Metro.muted) {
+        this.hf.getFloatTimeDomainData(this.hbuf);
+        let e = 0; for (let i = 0; i < this.hbuf.length; i++) e += this.hbuf[i] * this.hbuf[i];
+        this._hfHist.push({ t: now, e: Math.sqrt(e / this.hbuf.length) });
+        while (this._hfHist.length && now - this._hfHist[0].t > 3) this._hfHist.shift();
+        this._learn(now);
+      }
+      const gated = !Metro.muted && this._clicked(now);
       let midi = null, freq = null;
-      if (rms > 0.006) {
+      if (rms > 0.006 && !gated) {
         const r = yin(this.buf, ctx.sampleRate, 170, 3200, 0.15);
         if (r && r.clarity > 0.8) { freq = r.freq; midi = 69 + 12 * Math.log2(freq / aRef); }
       }
-      const ev = { t: ctx.currentTime, midi, freq, rms };
+      const ev = { t: now, midi, freq, rms, gated };
       this.lastPitch = ev;
       this.listeners.forEach(fn => fn(ev));
     },
