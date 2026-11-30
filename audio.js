@@ -344,12 +344,13 @@
         this._learn(now);
       }
       const gated = !Metro.muted && this._clicked(now);
-      let midi = null, freq = null;
+      let midi = null, freq = null, clarity = 0;
       if (rms > 0.006 && !gated) {
         const r = yin(this.buf, ctx.sampleRate, 170, 3200, 0.15);
+        if (r) clarity = r.clarity;
         if (r && r.clarity > 0.8) { freq = r.freq; midi = 69 + 12 * Math.log2(freq / aRef); }
       }
-      const ev = { t: now, midi, freq, rms, gated };
+      const ev = { t: now, midi, freq, rms, clarity, gated };
       this.lastPitch = ev;
       this.listeners.forEach(fn => fn(ev));
     },

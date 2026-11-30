@@ -304,6 +304,7 @@ function openNextSheet() {
   const sh = $('#sheet'), st = curStep();
   sh.className = 'sheet'; sh.hidden = false;
   sh.innerHTML = `<div class="box"><div class="muted small">${esc(st.name)} · ${fmt(elapsed(st))} so far</div>
+    <div class="reset"><div class="muted small">Quick reset</div>Lower violin · Roll shoulders down &amp; back · Unclench jaw</div>
     <button class="primary" id="ns-done">Complete section</button>
     <button id="ns-later">Come back later</button>
     <button class="ghost" id="ns-cancel">Cancel</button></div>`;
@@ -828,7 +829,7 @@ A.Mic.on(ev => {
     bleed = Math.min(bleed * 1.003, ev.rms, bleedCap);
     if (m != null && !state.settings.aec && ev.rms < bleed * 2.2 && A.Drone.notes.some(d => { const k = Math.round((m - d) / 12); return Math.abs(m - d - 12 * k) < 0.3; })) m = null;
   } else bleedOn = false;
-  live.push({ t: ev.t, midi: m });
+  live.push({ t: ev.t, midi: m, rms: ev.rms, clarity: ev.clarity });
   while (live.length && ev.t - live[0].t > 20) live.shift();
   if (rec) rec.data.push({ t: ev.t - rec.start, midi: m });
 });
@@ -1114,12 +1115,23 @@ function bindScaleOptions(root, D, onChange) {
   const so = $('#sc-opt', root); if (so) so.onchange = () => { state.fing.prefs[D.skey] = so.value; save(); onChange(); };
   const cl = $('#sc-clear', root); if (cl) cl.onclick = () => { delete state.fing.ov[D.skey]; save(); onChange(); };
 }
-// rough exam-style grade for a play-along, from intonation: each note scores 100% within 5¢, falling to 0 at 30¢
-// (a wrong note scores 0); the mean of the notes that were heard gives the grade
+// rough exam-style grade for a play-along, from pitch (70%) and tone (30%), over the notes that were heard.
+// Pitch: each note 100% within 5¢, falling to 0 at 30¢ (a wrong note scores 0).
+// Tone: half clarity (the pitch detector's confidence: 100% at 0.90 and above, 0 at 0.80, so airy, choked or scratchy
+// notes lose marks), half evenness (each note's loudness against the run's median: no loss within 3 dB, 0 at 9 dB,
+// so sagging on shifts and string crossings counts).
+// Distinction needs pitch 85%+ and tone 75%+; otherwise the best is Merit.
 function gradeRun(marks) {
-  const pts = marks.filter(m => m.dev != null).map(m => Math.abs(m.dev) > 50 ? 0 : clamp(1 - (Math.abs(m.dev) - 5) / 25, 0, 1));
-  const score = Math.round(pts.reduce((a, b) => a + b, 0) / Math.max(1, pts.length) * 100);
-  return { score, grade: score >= 85 ? 'Distinction' : score >= 70 ? 'Merit' : score >= 55 ? 'Pass' : 'Fail' };
+  const heard = marks.filter(m => m.dev != null);
+  const mean = a => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+  const pitch = Math.round(mean(heard.map(m => Math.abs(m.dev) > 50 ? 0 : clamp(1 - (Math.abs(m.dev) - 5) / 25, 0, 1))) * 100);
+  const withDb = heard.filter(m => m.db != null);
+  const dbs = withDb.map(m => m.db).sort((a, b) => a - b), mid = dbs.length ? dbs[dbs.length >> 1] : 0;
+  const tone = withDb.length ? Math.round(mean(withDb.map(m => 0.5 * clamp((m.clar - 0.8) / 0.1, 0, 1) + 0.5 * clamp(1 - (Math.abs(m.db - mid) - 3) / 6, 0, 1))) * 100) : null;
+  const score = tone == null ? pitch : Math.round(0.7 * pitch + 0.3 * tone);
+  let grade = score >= 85 ? 'Distinction' : score >= 70 ? 'Merit' : score >= 55 ? 'Pass' : 'Fail';
+  if (grade === 'Distinction' && (pitch < 85 || (tone != null && tone < 75))) grade = 'Merit';
+  return { score, pitch, tone, grade };
 }
 const bestHtml = b => b ? `<span class="muted">Today’s best</span> <b class="gr ${b.grade[0].toLowerCase()}">${b.grade}</b> ${b.score}% <span class="muted">at ♩ ${b.bpm}</span>` : '';
 const pillBadge = b => b ? `<em class="gb ${b.grade[0].toLowerCase()}" title="Today’s best: ${b.grade} ${b.score}%">${b.grade[0]}</em>` : '';
@@ -1216,10 +1228,14 @@ function mountScalesStep(el, ctx, st) {
       while (run.marks.length < times.length) {
         const i = run.marks.length, a = times[i] + durs[i] * 0.3 + lag, b = times[i] + Math.min(durs[i] * 0.9, durs[i] - 0.03) + lag;
         if (now < b + 0.02) break;
-        const got = live.filter(d => d.t >= a && d.t <= b && d.midi != null).map(d => d.midi).sort((x, y) => x - y);
+        const win = live.filter(d => d.t >= a && d.t <= b);
+        const got = win.filter(d => d.midi != null).map(d => d.midi).sort((x, y) => x - y);
+        const med = arr => { const s2 = arr.slice().sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : null; };
+        const sounding = win.filter(d => d.rms > 0.006);
         let k = 'none', dev = null;
         if (A.Mic.running && got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[i].midi, info, J)) * 100; k = Math.abs(dev) > 50 ? 'bad' : devColor(dev); }
-        run.marks.push({ k, dev });
+        const clar = med(sounding.map(d => d.clarity || 0)), db = sounding.length ? 20 * Math.log10(med(sounding.map(d => d.rms)) + 1e-9) : null;
+        run.marks.push({ k, dev, clar, db });
         if (paGuide && paGuide.notes[i]) paGuide.notes[i].dev = Math.abs(dev) > 50 ? 99 : dev, paGuide.notes[i].marked = true;
         if (run.els[i]) { run.els[i].classList.remove('pa-cur'); run.els[i].classList.add('pa-' + k); if (dev != null) run.els[i].style.color = devShade(Math.abs(dev) > 50 ? 99 : dev, pcol); }
       }
@@ -1232,7 +1248,7 @@ function mountScalesStep(el, ctx, st) {
           const r = gradeRun(run.marks), best = (state.day.best = state.day.best || {})[D.skey];
           const isBest = !best || r.score > best.score || (r.score === best.score && bpm > best.bpm);
           if (isBest) state.day.best[D.skey] = { score: r.score, grade: r.grade, bpm };
-          html = `<b class="gr ${r.grade[0].toLowerCase()}">${r.grade}</b> ${r.score}% at ♩ ${bpm}${isBest && best ? ' · <b>new best today!</b>' : ''}<br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out`;
+          html = `<b class="gr ${r.grade[0].toLowerCase()}">${r.grade}</b> ${r.score}% at ♩ ${bpm} <span class="muted">(Pitch ${r.pitch}%${r.tone != null ? ` · Tone ${r.tone}%` : ''})</span>${isBest && best ? ' · <b>new best today!</b>' : ''}<br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out`;
           if (r.grade === 'Distinction' && bpm < tgt) { html += ` · ready for ♩ ${Math.min(tgt, bpm + 4)}`; P.tempo[it.type] = Math.min(tgt, bpm + 4); $('#pa-bpm', el).textContent = '♩ ' + P.tempo[it.type]; }
           else if (r.grade === 'Distinction') html += ' · at target tempo ✓';
           if (isBest) { const bb = $('#pa-best', el); if (bb) bb.innerHTML = bestHtml(state.day.best[D.skey]); }
