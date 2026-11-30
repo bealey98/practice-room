@@ -47,8 +47,7 @@ const DEFAULT_STEPS = [
   { name: 'Trills', min: 5, kind: 'basic' },
   { name: 'Vibrato', min: 10, kind: 'vibrato' },
   { name: 'Scales and arpeggios', min: 45, kind: 'scales' },
-  { name: 'Étude', min: 15, kind: 'study' },
-  { name: 'Ševčík', min: 10, kind: 'drone' },
+  { name: 'Études', min: 20, kind: 'study' },
   { name: 'Sight-reading', min: 15, kind: 'sight' },
   { name: 'Pieces', min: 30, kind: 'pieces' }
 ];
@@ -95,6 +94,17 @@ state.metro.ramp = Object.assign({ on: false, to: 160, step: 2, every: 4 }, stat
 if (!state.steps) state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s }));
 state.steps.forEach(s => { if (!KINDS[s.kind]) s.kind = 'plain'; });
 if (!state.sightV) { state.steps.forEach(s => { if (s.kind === 'basic' && /sight/i.test(s.name)) s.kind = 'sight'; }); state.sightV = 1; }
+if (!state.etudeV) {   // one 20-minute étude step instead of separate étude sections
+  const isEt = s => s.kind === 'study' || /[ée]tude|study|studies|[šs]ev[čc][íi]k|kreutzer|wohlfahrt|kayser|mazas|dont/i.test(s.name);
+  const i = state.steps.findIndex(isEt);
+  if (i >= 0) {
+    const keep = state.steps[i];
+    state.steps = state.steps.filter(s => s === keep || !isEt(s));
+    Object.assign(keep, { name: 'Études', min: 20, kind: 'study' });
+    if (state.day && state.day.idx != null) state.day.idx = Math.min(state.day.idx, state.steps.length - 1);
+  }
+  state.etudeV = 1;
+}
 state.sight = Object.assign({ grade: 3, idx: { 3: 0, 4: 0 }, played: {} }, state.sight);
 state.fing = Object.assign({ prefs: {}, ov: {} }, state.fing);
 state.history = state.history || [];
@@ -818,12 +828,9 @@ function mountTrace(el, o) {
     const hide = blind && !review;
     const hud = $('.hud', el);
     // faint one-second lines (every 5th a little stronger), unless metronome beats are drawn instead
-    const beatsShown = o.vibrato && A.Metro.beatLog.some(b => b.t - toff >= tStart && b.t - toff <= tEnd + 0.01);
-    if (!beatsShown) {
-      for (let sec = Math.ceil(tStart); sec <= tEnd; sec++) {
-        const xx = x(sec); g.strokeStyle = col.line; g.globalAlpha = sec % 5 === 0 ? 0.9 : 0.5; g.lineWidth = 1;
-        g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, H); g.stroke(); g.globalAlpha = 1;
-      }
+    for (let sec = Math.ceil(tStart); sec <= tEnd; sec++) {
+      const xx = x(sec); g.strokeStyle = col.mute; g.globalAlpha = 0.32; g.lineWidth = 1; g.setLineDash([2, 4]);
+      g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, H); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
     }
     g.font = '13px system-ui,sans-serif'; g.textBaseline = 'middle';
     if (o.vibrato) {

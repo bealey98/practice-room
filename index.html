@@ -119,6 +119,9 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .check li.done span{color:var(--mute)}
 .score{color:var(--ink);padding:6px 4px;min-height:160px}
 .score svg{max-width:100%}
+/* abcjs leaves some marks (staccato dots, some articulations) without a fill: give them the ink colour */
+.score svg path:not([fill]),#sr-score svg path:not([fill]){fill:currentColor}
+#sr-score{color:var(--ink)}
 .navrow{display:flex;align-items:center;gap:10px;margin-top:8px}
 .navrow b{flex:1;text-align:center;font-size:18px}
 /* tuner */
