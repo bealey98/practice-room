@@ -1,0 +1,15 @@
+{
+  "name": "Practice Room",
+  "short_name": "Practice",
+  "description": "Violin practice routine, tuner, drone, metronome, intonation trace and scales.",
+  "start_url": "./index.html#routine",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#15120f",
+  "theme_color": "#15120f",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -1,0 +1,276 @@
+/* Audio engine: shared context, cello-like drone, reference tones, metronome, microphone pitch tracking. */
+(function (root) {
+  'use strict';
+  let ctx = null, master = null, wetIn = null;
+
+  function getCtx() {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC({ latencyHint: 'interactive' });
+      master = ctx.createGain(); master.gain.value = 0.9;
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.ratio.value = 3; comp.attack.value = 0.01; comp.release.value = 0.25;
+      master.connect(comp); comp.connect(ctx.destination);
+      // small room reverb
+      const n = Math.floor(ctx.sampleRate * 2.2), ir = ctx.createBuffer(2, n, ctx.sampleRate);
+      for (let c = 0; c < 2; c++) {
+        const d = ir.getChannelData(c);
+        for (let i = 0; i < n; i++) { const t = i / ctx.sampleRate; d[i] = t < 0.012 ? 0 : (Math.random() * 2 - 1) * Math.exp(-t * 3.1); }
+      }
+      const conv = ctx.createConvolver(); conv.buffer = ir;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5000;
+      const wet = ctx.createGain(); wet.gain.value = 0.22;
+      wetIn = ctx.createGain();
+      wetIn.connect(conv); conv.connect(lp); lp.connect(wet); wet.connect(master);
+    }
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    return ctx;
+  }
+
+  let aRef = 440;
+  function setARef(v) { aRef = v; Drone.retune(); }
+  function freqOf(midi) { return aRef * Math.pow(2, (midi - 69) / 12); }
+
+  /* ---------- timbres ---------- */
+  const waves = {};
+  function waveFor(timbre) {
+    const c = getCtx();
+    if (waves[timbre]) return waves[timbre];
+    const N = 40, re = new Float32Array(N + 1), im = new Float32Array(N + 1);
+    for (let n = 1; n <= N; n++) {
+      let a;
+      if (timbre === 'organ') a = [0, 1, 0.55, 0.32, 0.25, 0, 0.14, 0, 0.1][n] || 0;
+      else if (timbre === 'sine') a = n === 1 ? 1 : 0;
+      else a = Math.pow(n, -1.05) * (1 + 0.35 * Math.sin(n * 1.7));   // bowed-string like, uneven partials
+      im[n] = a;
+    }
+    waves[timbre] = c.createPeriodicWave(re, im, { disableNormalization: false });
+    return waves[timbre];
+  }
+
+  // A single sustained voice with body resonances; returns {setFreq, stop}
+  function makeVoice(freq, timbre, out, level, sched) {
+    const c = getCtx();
+    const g = c.createGain(); g.gain.value = 0;
+    let chain = g;
+    const nodes = [];
+    if (timbre === 'cello') {
+      const peaks = [[280, 5, 1.1], [520, 2.5, 1.4], [1150, 3.5, 1.6], [2600, 4, 1.8]];
+      let prev = null; const first = c.createBiquadFilter(); first.type = 'lowpass'; first.frequency.value = 4200; first.Q.value = 0.5;
+      prev = first;
+      for (const [f, gain, q] of peaks) {
+        const b = c.createBiquadFilter(); b.type = 'peaking'; b.frequency.value = f; b.gain.value = gain; b.Q.value = q;
+        prev.connect(b); prev = b; nodes.push(b);
+      }
+      prev.connect(g); chain = first; nodes.push(first);
+    } else if (timbre === 'organ') {
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3000; lp.connect(g); chain = lp; nodes.push(lp);
+    }
+    const detunes = timbre === 'sine' ? [0] : [-1.5, 0, 1.5];
+    const oscs = detunes.map(dt => {
+      const o = c.createOscillator();
+      o.setPeriodicWave(waveFor(timbre));
+      o.frequency.value = freq; o.detune.value = dt;
+      const og = c.createGain(); og.gain.value = 1 / detunes.length;
+      o.connect(og); og.connect(chain);
+      if (sched) { o.start(sched.start); o.stop(sched.start + sched.dur + 0.4); } else o.start();
+      return o;
+    });
+    // slow "bow" swell so the sound breathes without changing pitch
+    let lfo = null;
+    if (timbre === 'cello') {
+      lfo = c.createOscillator(); lfo.frequency.value = 0.23;
+      const lg = c.createGain(); lg.gain.value = level * 0.06;
+      lfo.connect(lg); lg.connect(g.gain); lfo.start();
+    }
+    g.connect(out);
+    if (sched) {
+      const t = sched.start, e = sched.start + sched.dur;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + 0.04);
+      g.gain.setValueAtTime(level, e); g.gain.linearRampToValueAtTime(0, e + 0.12);
+      if (lfo) lfo.stop(e + 0.4);
+      setTimeout(() => g.disconnect(), (e - c.currentTime + 1) * 1000);
+      return null;
+    }
+    const t = c.currentTime;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(level, t + 0.45);
+    return {
+      setFreq(f) { oscs.forEach(o => o.frequency.setTargetAtTime(f, c.currentTime, 0.03)); },
+      setLevel(l) { g.gain.cancelScheduledValues(c.currentTime); g.gain.setTargetAtTime(l, c.currentTime, 0.08); },
+      stop(rel = 0.35) {
+        const now = c.currentTime;
+        g.gain.cancelScheduledValues(now); g.gain.setValueAtTime(g.gain.value, now); g.gain.linearRampToValueAtTime(0, now + rel);
+        setTimeout(() => { oscs.forEach(o => { try { o.stop(); } catch (e) {} }); if (lfo) try { lfo.stop(); } catch (e) {} g.disconnect(); }, rel * 1000 + 80);
+      }
+    };
+  }
+
+  /* ---------- drone ---------- */
+  const Drone = {
+    voices: [], notes: [], timbre: 'cello', volume: 0.6, bus: null, playing: false,
+    start(notes, timbre, volume) {
+      const c = getCtx();
+      this.stop(0.15);
+      this.notes = notes.slice(); this.timbre = timbre || this.timbre; this.volume = volume != null ? volume : this.volume;
+      this.bus = c.createGain(); this.bus.gain.value = 1; this.bus.connect(master); this.bus.connect(wetIn);
+      const lv = this.level();
+      this.voices = this.notes.map((m, i) => makeVoice(freqOf(m), this.timbre, this.bus, lv * (i === 0 ? 1 : 0.7)));
+      this.playing = true;
+    },
+    level() { return 0.32 * this.volume / Math.sqrt(Math.max(1, this.notes.length)); },
+    setVolume(v) { this.volume = v; const lv = this.level(); this.voices.forEach((vo, i) => vo.setLevel(lv * (i === 0 ? 1 : 0.7))); },
+    retune() { if (this.playing) this.voices.forEach((v, i) => v.setFreq(freqOf(this.notes[i]))); },
+    stop(rel) { this.voices.forEach(v => v.stop(rel)); this.voices = []; this.playing = false; }
+  };
+
+  // a plucked/bowed reference note of fixed length (used for "play scale" and reference strings)
+  function playNote(midi, when, dur, timbre, level) {
+    const c = getCtx();
+    const t0 = Math.max(when || 0, c.currentTime + 0.02);
+    const bus = c.createGain(); bus.connect(master); bus.connect(wetIn);
+    makeVoice(freqOf(midi), timbre || 'cello', bus, level || 0.26, { start: t0, dur });
+    setTimeout(() => bus.disconnect(), (t0 - c.currentTime + dur + 1.5) * 1000);
+  }
+
+  /* ---------- metronome ---------- */
+  const Metro = {
+    on: false, bpm: 80, beats: 4, sub: 1, accent: true, ramp: null, onTick: null,
+    _next: 0, _beat: 0, _subi: 0, _bar: 0, _timer: null,
+    start(cfg) {
+      const c = getCtx();
+      Object.assign(this, cfg || {});
+      this.on = true; this._beat = 0; this._subi = 0; this._bar = 0;
+      this._next = c.currentTime + 0.08;
+      clearInterval(this._timer);
+      this._timer = setInterval(() => this._schedule(), 25);
+    },
+    stop() { this.on = false; clearInterval(this._timer); },
+    _click(t, kind) {
+      const c = ctx;
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'triangle';
+      o.frequency.value = kind === 2 ? 1760 : kind === 1 ? 1320 : 990;
+      const peak = kind === 0 ? 0.18 : 0.45;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0005, t + (kind === 0 ? 0.03 : 0.05));
+      o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.07);
+    },
+    _schedule() {
+      const c = ctx;
+      while (this._next < c.currentTime + 0.12) {
+        const t = this._next;
+        const main = this._subi === 0;
+        const kind = !main ? 0 : (this._beat === 0 && this.accent && this.beats > 1) ? 2 : 1;
+        this._click(t, kind);
+        if (main && this.onTick) {
+          const info = { beat: this._beat, bar: this._bar, bpm: this.bpm };
+          setTimeout(() => this.onTick && this.onTick(info), Math.max(0, (t - c.currentTime) * 1000));
+        }
+        this._next += 60 / this.bpm / this.sub;
+        this._subi++;
+        if (this._subi >= this.sub) {
+          this._subi = 0; this._beat++;
+          if (this._beat >= this.beats) {
+            this._beat = 0; this._bar++;
+            const r = this.ramp;
+            if (r && r.on && r.every > 0 && this._bar % r.every === 0) {
+              const dir = Math.sign(r.to - this.bpm);
+              if (dir !== 0) this.bpm = dir > 0 ? Math.min(r.to, this.bpm + r.step) : Math.max(r.to, this.bpm - r.step);
+            }
+          }
+        }
+      }
+    }
+  };
+
+  /* ---------- pitch detection (YIN) ---------- */
+  function yin(buf, sr, minF, maxF, thresh) {
+    const tauMin = Math.floor(sr / maxF), tauMax = Math.min(Math.floor(sr / minF), Math.floor(buf.length / 2));
+    const W = buf.length - tauMax;
+    const d = new Float32Array(tauMax + 1);
+    for (let tau = 1; tau <= tauMax; tau++) {
+      let s = 0;
+      for (let i = 0; i < W; i++) { const x = buf[i] - buf[i + tau]; s += x * x; }
+      d[tau] = s;
+    }
+    // cumulative mean normalised difference
+    let run = 0; d[0] = 1;
+    for (let tau = 1; tau <= tauMax; tau++) { run += d[tau]; d[tau] = run ? d[tau] * tau / run : 1; }
+    let tau = -1;
+    for (let t = tauMin; t <= tauMax; t++) {
+      if (d[t] < thresh) {
+        while (t + 1 <= tauMax && d[t + 1] < d[t]) t++;
+        tau = t; break;
+      }
+    }
+    if (tau < 0) return null;
+    const a = d[tau - 1], b = d[tau], cc = d[tau + 1] !== undefined ? d[tau + 1] : b;
+    const den = a - 2 * b + cc;
+    const shift = den ? 0.5 * (a - cc) / den : 0;
+    return { freq: sr / (tau + shift), clarity: 1 - b };
+  }
+
+  const Mic = {
+    stream: null, src: null, analyser: null, buf: null, listeners: new Set(), running: false, _raf: 0,
+    recorder: null, chunks: [], lastPitch: null,
+    aec: false,
+    async restart(aec) { this.aec = !!aec; if (this.running) { this.stop(); await this.start(); } },
+    async start() {
+      if (this.running) return true;
+      const c = getCtx();
+      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: this.aec, noiseSuppression: false, autoGainControl: false } });
+      this.src = c.createMediaStreamSource(this.stream);
+      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 150;
+      this.analyser = c.createAnalyser(); this.analyser.fftSize = 4096;
+      this.src.connect(hp); hp.connect(this.analyser);
+      this.buf = new Float32Array(2048);
+      this.running = true;
+      const loop = () => {
+        if (!this.running) return;
+        this._tick();
+        this._raf = requestAnimationFrame(loop);
+      };
+      loop();
+      return true;
+    },
+    stop() {
+      this.running = false; cancelAnimationFrame(this._raf);
+      if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+      this.stream = null;
+    },
+    _tick() {
+      const a = this.analyser; if (!a) return;
+      a.getFloatTimeDomainData(this.buf);
+      let s = 0; for (let i = 0; i < this.buf.length; i++) s += this.buf[i] * this.buf[i];
+      const rms = Math.sqrt(s / this.buf.length);
+      let midi = null, freq = null;
+      if (rms > 0.006) {
+        const r = yin(this.buf, ctx.sampleRate, 170, 3200, 0.15);
+        if (r && r.clarity > 0.8) { freq = r.freq; midi = 69 + 12 * Math.log2(freq / aRef); }
+      }
+      const ev = { t: ctx.currentTime, midi, freq, rms };
+      this.lastPitch = ev;
+      this.listeners.forEach(fn => fn(ev));
+    },
+    on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
+    startRecording() {
+      if (!this.stream || !window.MediaRecorder) return false;
+      this.chunks = [];
+      const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', ''];
+      const type = types.find(t => !t || MediaRecorder.isTypeSupported(t));
+      this.recorder = new MediaRecorder(this.stream, type ? { mimeType: type } : undefined);
+      this.recorder.ondataavailable = e => { if (e.data && e.data.size) this.chunks.push(e.data); };
+      this.recorder.start(250);
+      return true;
+    },
+    stopRecording() {
+      return new Promise(res => {
+        const r = this.recorder; if (!r) return res(null);
+        r.onstop = () => res(new Blob(this.chunks, { type: r.mimeType || 'audio/webm' }));
+        r.stop(); this.recorder = null;
+      });
+    }
+  };
+
+  root.Audio2 = { getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, yin, get aRef() { return aRef; } };
+})(window);

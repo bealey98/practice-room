@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#15120f">
+<title>Practice Room</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+/* VOICE: a calm practice-room tool; few words, big numbers, nothing in the way of playing.
+   IDEA: the instrument itself: ebony fingerboard ground, spruce-pale text, one cool accent.
+   PICTURE: each tool is its own picture: the timer, the needle, the trace, the score.
+   COLOUR and TYPE: ebony #15120f / spruce #f1e9dc, teal accent; timer white > yellow > red; system sans.
+   LAYOUT: landscape-first: nav rail left, tool centre; portrait/phone: bottom tabs, stacked. */
+:root{color-scheme:light dark;
+  --bg:light-dark(#f4eee5,#15120f);--surf:light-dark(#fffaf2,#1f1a16);--surf2:light-dark(#ece4d8,#2a231e);
+  --ink:light-dark(#1d1814,#f1e9dc);--mute:light-dark(#6e6257,#a89a8a);--line:light-dark(#d9cfc1,#3a312a);
+  --acc:light-dark(#0f7d72,#5cc3b4);--acc-ink:light-dark(#fff,#062421);
+  --good:light-dark(#1f8f4a,#5fd38a);--warn:light-dark(#a87800,#f3cb4e);--bad:light-dark(#c4352a,#ff6b5c);
+  --timer-ok:light-dark(#1d1814,#ffffff);
+  --r:14px}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--surf2);cursor:pointer;touch-action:manipulation}
+button:active{transform:scale(.98)}
+button.primary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
+button.ghost{background:transparent}
+button.on{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+select,input[type=number],input[type=text]{min-height:44px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--surf);font-size:16px}
+input[type=range]{width:100%;accent-color:var(--acc);min-height:32px}
+.app{display:grid;grid-template-columns:96px minmax(0,1fr);height:100dvh;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+nav{display:flex;flex-direction:column;gap:4px;padding:12px 8px;border-right:1px solid var(--line);background:var(--surf)}
+nav button{display:flex;flex-direction:column;align-items:center;gap:4px;border:0;background:transparent;padding:10px 4px;font-size:12.5px;color:var(--mute);min-height:64px}
+nav button svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+nav button.cur{color:var(--ink);background:var(--surf2)}
+nav .sp{flex:1}
+main{display:flex;flex-direction:column;overflow:hidden}
+.mini{display:flex;align-items:center;gap:12px;padding:8px 16px;border-bottom:1px solid var(--line);background:var(--surf)}
+.mini[hidden]{display:none}
+.mini .nm{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.mini .nm small{color:var(--mute);font-weight:400;margin-right:6px}
+.mini .tm{font-variant-numeric:tabular-nums;font-size:22px;font-weight:700}
+.mini .bar{width:120px}
+.view{flex:1;overflow:auto;padding:20px clamp(14px,2.4vw,28px)}
+.card{background:var(--surf);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px}
+h1{font-size:clamp(26px,3.4vw,40px);line-height:1.08;margin:4px 0 10px;text-wrap:balance}
+h2{font-size:19px;margin:0}
+.muted{color:var(--mute)}.small{font-size:13.5px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.grow{flex:1}
+.bar{height:10px;border-radius:6px;background:var(--surf2);overflow:hidden;position:relative}
+.bar i{position:absolute;inset:0 auto 0 0;background:var(--acc);border-radius:6px}
+.bar i.warn{background:var(--warn)}.bar i.over{background:var(--bad)}
+.tm.ok{color:var(--timer-ok)}.tm.warn{color:var(--warn)}.tm.over{color:var(--bad)}
+/* routine */
+.routine{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px;align-items:start}
+.cur .tm{font-size:clamp(64px,10vw,120px);font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.02em;margin:18px 0 6px}
+.cur .tm small{font-size:.28em;color:var(--mute);font-weight:500;letter-spacing:0}
+.cur .bar{height:16px;margin:6px 0 18px}
+.cur .btns{display:flex;gap:10px;flex-wrap:wrap}
+.cur .btns button{min-height:56px;font-size:18px;padding:0 22px}
+.rot{margin:6px 0 2px;padding:12px 14px;border-radius:10px;background:var(--surf2)}
+.rot b{display:block;font-size:17px}
+.seg{display:flex;gap:3px;height:22px;margin:12px 0 14px}
+.seg div{position:relative;border-radius:5px;background:var(--surf2);overflow:hidden}
+.seg div i{position:absolute;inset:0 auto 0 0;background:var(--acc);opacity:.85}
+.seg div.cur{outline:2px solid var(--ink);outline-offset:1px}
+.steps{list-style:none;margin:0;padding:0}
+.steps li{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 8px;border-radius:10px;cursor:pointer;min-height:48px}
+.steps li.cur{background:var(--surf2)}
+.steps li .n{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;border:1.5px solid var(--line);font-size:13px;color:var(--mute)}
+.steps li.done .n{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.steps li .t{font-variant-numeric:tabular-nums;color:var(--mute);font-size:14px;white-space:nowrap}
+.steps li.done .nm{color:var(--mute)}
+.edit li{grid-template-columns:minmax(0,1fr) 70px 120px auto;cursor:default}
+.edit li .acts{display:flex;gap:4px}
+.edit li .acts button{min-width:44px;padding:0}
+/* tuner */
+.tuner{display:grid;place-items:center;text-align:center;gap:10px;padding-top:2vh}
+.tn-note{font-size:clamp(90px,16vw,170px);font-weight:700;line-height:1}
+.tn-note sub{font-size:.3em;color:var(--mute);vertical-align:baseline}
+.meter{width:min(720px,92%);height:90px}
+.tn-cents{font-size:28px;font-variant-numeric:tabular-nums;font-weight:600}
+.strings{display:flex;gap:10px}
+.strings button{width:72px;height:72px;font-size:26px;font-weight:700;border-radius:50%}
+/* drone + metro */
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start}
+.notes12{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:12px 0}
+.notes12 button{padding:0;font-size:18px;min-height:52px}
+.big-play{min-height:64px;font-size:20px;width:100%;margin-top:12px}
+.bpm{font-size:clamp(56px,7vw,84px);font-weight:700;font-variant-numeric:tabular-nums;line-height:1;text-align:center}
+.beats{display:flex;justify-content:center;gap:10px;margin:12px 0}
+.beats i{width:18px;height:18px;border-radius:50%;background:var(--surf2);border:1px solid var(--line)}
+.beats i.hit{background:var(--acc)}.beats i.hit.acc{background:var(--warn)}
+fieldset{border:0;padding:0;margin:12px 0 0}
+legend{font-size:13.5px;color:var(--mute);margin-bottom:6px}
+.seg-ctl{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg-ctl button{border:0;border-radius:0;background:transparent}
+.seg-ctl button.on{background:var(--acc);color:var(--acc-ink)}
+/* trace */
+.trace{display:flex;flex-direction:column;height:100%;gap:12px}
+.trace .fig{position:relative;flex:1;min-height:260px;border-radius:var(--r);background:var(--surf);border:1px solid var(--line);overflow:hidden}
+.trace canvas{position:absolute;inset:0;width:100%;height:100%}
+.trace .hud{position:absolute;right:14px;top:10px;text-align:right;pointer-events:none}
+.trace .hud b{display:block;font-size:44px;line-height:1}
+.trace .hud span{font-size:20px;font-variant-numeric:tabular-nums;font-weight:600}
+.trace .blind{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--mute);font-size:20px}
+.review{display:flex;gap:10px;align-items:center}
+.rec{background:var(--bad);border-color:var(--bad);color:#fff}
+/* scales */
+.scales{display:grid;grid-template-columns:300px minmax(0,1fr);gap:18px;align-items:start}
+.scales .ctl{display:grid;gap:12px}
+.scales label{display:grid;gap:4px;font-size:13.5px;color:var(--mute)}
+.score{color:var(--ink);background:var(--surf);border:1px solid var(--line);border-radius:var(--r);padding:12px 10px;min-height:200px}
+.score svg{max-width:100%}
+.score .abcjs-note,.score .abcjs-annotation{cursor:pointer}
+.kow{padding:12px 14px;border-radius:10px;background:var(--surf2)}
+.pop{position:fixed;inset:0;background:#0008;display:grid;place-items:center;z-index:20}
+.pop[hidden]{display:none}
+.pop .card{width:min(420px,92vw);display:grid;gap:14px}
+.pop .opts{display:flex;gap:8px;flex-wrap:wrap}
+.pop .opts button{min-width:56px;font-size:18px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;z-index:30;max-width:90vw}
+.toast[hidden]{display:none}
+.settings{display:grid;gap:16px;max-width:760px}
+.settings .card{display:grid;gap:12px}
+textarea{width:100%;min-height:120px;border-radius:10px;border:1px solid var(--line);background:var(--surf);color:var(--ink);padding:10px;font:13px/1.4 ui-monospace,monospace}
+@media (max-width:1000px),(orientation:portrait){
+  .routine,.two,.scales{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:700px){
+  .app{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+  nav{grid-row:2;flex-direction:row;border-right:0;border-top:1px solid var(--line);padding:4px;justify-content:space-around}
+  nav .sp{display:none}
+  nav button{min-height:56px;font-size:11px;padding:6px 2px;flex:1}
+  nav button svg{width:22px;height:22px}
+  .mini .bar{display:none}
+  .edit li{grid-template-columns:minmax(0,1fr) 64px;}
+  .edit li select{grid-column:1}
+  .notes12{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <nav id="nav" aria-label="Sections">
+    <button data-go="routine"><svg viewBox="0 0 24 24"><path d="M5 6h14M5 12h14M5 18h9"/><circle cx="19" cy="18" r="2"/></svg>Routine</button>
+    <button data-go="tuner"><svg viewBox="0 0 24 24"><path d="M4 16a8 8 0 0 1 16 0"/><path d="M12 16l4-6"/></svg>Tuner</button>
+    <button data-go="drone"><svg viewBox="0 0 24 24"><path d="M3 12c2-5 4-5 6 0s4 5 6 0 4-5 6 0"/></svg>Drone</button>
+    <button data-go="trace"><svg viewBox="0 0 24 24"><path d="M3 8h18M3 16h18"/><path d="M3 13l4-2 4 1 4-4 6 2"/></svg>Trace</button>
+    <button data-go="scales"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 10h18M3 14h18M3 18h18"/><circle cx="8" cy="16" r="2"/><circle cx="14" cy="12" r="2"/></svg>Scales</button>
+    <div class="sp"></div>
+    <button data-go="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</button>
+  </nav>
+  <main>
+    <div class="mini" id="mini" hidden></div>
+    <div class="view" id="view"></div>
+  </main>
+</div>
+<div class="pop" id="pop" hidden></div>
+<div class="toast" id="toast" hidden></div>
+<script src="abcjs-basic-min.js"></script>
+<script src="scales.js"></script>
+<script src="audio.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
