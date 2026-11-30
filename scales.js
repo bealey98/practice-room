@@ -13,8 +13,12 @@
     melodic:    { label: 'Melodic minor',    asc: [0, 2, 3, 5, 7, 9, 11],  desc: [0, 2, 3, 5, 7, 8, 10], minor: true },
     natural:    { label: 'Natural minor',    asc: [0, 2, 3, 5, 7, 8, 10],  desc: null, minor: true },
     chromatic:  { label: 'Chromatic',        chromatic: true, minor: false },
-    arpMajor:   { label: 'Major arpeggio',   arp: [0, 2, 4], base: [0, 2, 4, 5, 7, 9, 11], minor: false },
-    arpMinor:   { label: 'Minor arpeggio',   arp: [0, 2, 4], base: [0, 2, 3, 5, 7, 8, 10], minor: true }
+    arpMajor:   { label: 'Major arpeggio',   chord: [[0, 0], [2, 4], [4, 7]], minor: false },
+    arpMinor:   { label: 'Minor arpeggio',   chord: [[0, 0], [2, 3], [4, 7]], minor: true },
+    arpMaj7:    { label: 'Major 7th arpeggio', chord: [[0, 0], [2, 4], [4, 7], [6, 11]], minor: false },
+    arpMin7:    { label: 'Minor 7th arpeggio', chord: [[0, 0], [2, 3], [4, 7], [6, 10]], minor: true },
+    arpDom7:    { label: 'Dominant 7th arpeggio', chord: [[0, 0], [2, 4], [4, 7], [6, 10]], minor: false },
+    arpDim7:    { label: 'Diminished 7th arpeggio', chord: [[0, 0], [2, 3], [4, 6], [6, 9]], minor: true }
   };
 
   const TONICS = ['C', 'C#', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B', 'D#', 'G#', 'A#'];
@@ -82,9 +86,18 @@
     const T = TYPES[type];
     if (startOct == null) startOct = lowestStartOct(tonic);
     if (T.chromatic) return chromaticNotes(tonic, octaves, startOct);
-    if (T.arp) {
-      const run = buildRun(tonic, T.base, startOct, octaves);
-      const up = run.filter((n, i) => i === run.length - 1 || T.arp.includes(i % 7));
+    if (T.chord) {
+      const t = parseName(tonic), tpc = pcOf(t.li, t.acc);
+      const up = [];
+      for (let o = 0; o < octaves; o++) {
+        for (const [ls, semi] of T.chord) {
+          const li = (t.li + ls) % 7;
+          let acc = ((tpc + semi - LETTER_PC[li]) % 12 + 12) % 12; if (acc > 6) acc -= 12;
+          const oct = startOct + o + (t.li + ls >= 7 ? 1 : 0);
+          up.push({ li, acc, oct, midi: midiOf(li, acc, oct) });
+        }
+      }
+      up.push({ li: t.li, acc: t.acc, oct: startOct + octaves, midi: midiOf(t.li, t.acc, startOct + octaves) });
       return up.concat(up.slice(0, -1).reverse());
     }
     const up = buildRun(tonic, T.asc, startOct, octaves);
@@ -296,7 +309,7 @@
     const spans = [];
     let cur = {};
     let lastPos = null;
-    const perBar = T.arp ? 6 : 8;
+    const perBar = T.chord ? (T.chord.length === 4 ? 8 : 6) : 8;
     notes.forEach((n, i) => {
       if (i > 0 && i % perBar === 0) { body += ' | '; cur = {}; }
       else if (i > 0 && i % (perBar / 2) === 0) body += ' ';
@@ -321,7 +334,14 @@
 
   function noteLabel(n) { return pretty(n.li, n.acc) + n.oct; }
 
-  const API = { TYPES, TONICS, STRINGS, OPEN, scaleNotes, startOctaves, lowestStartOct, finger, fingeringOptions, toAbc,
+  const ENH = { 'C#': 'Db', 'Db': 'C#', 'D#': 'Eb', 'Eb': 'D#', 'F#': 'Gb', 'Gb': 'F#', 'G#': 'Ab', 'Ab': 'G#', 'A#': 'Bb', 'Bb': 'A#', 'Cb': 'B', 'B': 'Cb' };
+  function bestSpelling(tonic, minor) {
+    const a = Math.abs(keySignature(tonic, minor).count);
+    const alt = ENH[tonic];
+    if (alt && Math.abs(keySignature(alt, minor).count) < a) return alt;
+    return tonic;
+  }
+  const API = { bestSpelling, TYPES, TONICS, STRINGS, OPEN, scaleNotes, startOctaves, lowestStartOct, finger, fingeringOptions, toAbc,
     keySignature, isReasonableKey, prettyName, noteLabel, posOf, ordinal, spellDegrees, parseName, pcOf, LETTERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Scales = API;

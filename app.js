@@ -1,34 +1,72 @@
-/* Practice Room: routine runner + tools. State lives in localStorage on this device. */
+/* Practice Room v2: one guided practice screen per step, tools one tap away. State is stored on this device. */
 {
 'use strict';
 const S = window.Scales, A = window.Audio2;
 const $ = (q, el = document) => el.querySelector(q);
 const $$ = (q, el = document) => [...el.querySelectorAll(q)];
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const uid = () => Math.random().toString(36).slice(2, 9);
+
+/* ================= icons ================= */
+const I = {
+  menu: '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
+  back: '<svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
+  up: '<svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M6 15l6-6 6 6"/></svg>',
+  more: '<svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>',
+  stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  eye: '<svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeoff: '<svg class="i" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A9.9 9.9 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3.2 3.7M6.2 7.6C3.6 9.4 2 12 2 12s4 7 10 7a9.7 9.7 0 0 0 4.3-1"/></svg>',
+  expand: '<svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  tuner: '<svg class="i" viewBox="0 0 24 24"><path d="M4 16a8 8 0 0 1 16 0"/><path d="M12 16l4-6"/></svg>',
+  drone: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12c2-5 4-5 6 0s4 5 6 0 4-5 6 0"/></svg>',
+  metro: '<svg class="i" viewBox="0 0 24 24"><path d="M8 21h8l-3-17h-2zM12 14l5-6"/></svg>',
+  trace: '<svg class="i" viewBox="0 0 24 24"><path d="M3 8h18M3 16h18"/><path d="M3 13l4-2 4 1 4-4 6 2"/></svg>',
+  scales: '<svg class="i" viewBox="0 0 24 24"><path d="M3 6h18M3 10h18M3 14h18M3 18h18"/></svg>',
+  gear: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>',
+  edit: '<svg class="i" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>'
+};
 
 /* ================= data ================= */
-const KEY = 'practice-room.v1';
-const TOOLS = { none: 'No tool', tuner: 'Tuner', drone: 'Drone', metro: 'Metronome', trace: 'Intonation trace', scales: 'Scales' };
-const ROTS = { none: 'None', tone: 'Tone shape of the day', kreutzer: 'Kreutzer bowing of the day', key: 'Key of the week' };
+const KEY = 'practice-room.v2', OLD_KEY = 'practice-room.v1';
+const KINDS = {
+  tone:    { label: 'Tone shapes', tools: { metro: false, drone: false } },
+  basic:   { label: 'Metronome practice', tools: { metro: true, drone: false } },
+  vibrato: { label: 'Vibrato', tools: { metro: true, trace: true }, dailyTempo: 120 },
+  scales:  { label: 'Scales and arpeggios', tools: { drone: true, trace: false, metro: false } },
+  study:   { label: 'Étude / study', tools: { metro: false, drone: false, trace: false } },
+  drone:   { label: 'Drone work', tools: { drone: true, trace: false, metro: false } },
+  pieces:  { label: 'Pieces', tools: { trace: true, metro: false, drone: false } },
+  plain:   { label: 'Timer only', tools: { metro: false, drone: false, trace: false } }
+};
+const TOOL_NAMES = { metro: 'Metronome', drone: 'Drone', trace: 'Trace' };
 const DEFAULT_STEPS = [
-  { name: 'Open strings and tone', min: 5, tool: 'drone', rot: 'tone', note: 'Each shape down-bow and up-bow, about a minute per string, then a slow one-octave scale.' },
-  { name: 'Trills', min: 5, tool: 'metro', rot: 'none', note: 'Speed, finger independence, relaxation.' },
-  { name: 'Vibrato', min: 10, tool: 'metro', rot: 'none', preset: 'vibrato', note: '60 to 300 bpm on the main scale. Roll back from the pitch, never sharp.' },
-  { name: 'Scales, arpeggios and improvisation', min: 45, tool: 'scales', rot: 'key', note: 'Rhythm and bowing variations; improvise in the key.' },
-  { name: 'Kreutzer étude No. 2', min: 15, tool: 'metro', rot: 'kreutzer', note: '' },
-  { name: 'Ševčík', min: 10, tool: 'drone', rot: 'none', note: 'Left-hand frame and shifting. Guide notes against a drone.' },
-  { name: 'Sight-reading', min: 15, tool: 'metro', rot: 'none', note: 'Keep the pulse; never stop to fix.' },
-  { name: 'Pieces', min: 30, tool: 'trace', rot: 'none', note: '' }
+  { name: 'Open strings and tone', min: 5, kind: 'tone' },
+  { name: 'Trills', min: 5, kind: 'basic' },
+  { name: 'Vibrato', min: 10, kind: 'vibrato' },
+  { name: 'Scales and arpeggios', min: 45, kind: 'scales' },
+  { name: 'Étude', min: 15, kind: 'study' },
+  { name: 'Ševčík', min: 10, kind: 'drone' },
+  { name: 'Sight-reading', min: 15, kind: 'basic' },
+  { name: 'Pieces', min: 30, kind: 'pieces' }
 ];
-// indexed by Date.getDay(): 0 = Sunday
+const DEFAULT_SCALE_LIST = [
+  { type: 'major', oct: 2, on: true }, { type: 'harmonic', oct: 2, on: true }, { type: 'melodic', oct: 2, on: true },
+  { type: 'arpMajor', oct: 2, on: true }, { type: 'arpMinor', oct: 2, on: true },
+  { type: 'arpMaj7', oct: 2, on: true }, { type: 'arpMin7', oct: 2, on: true },
+  { type: 'arpDom7', oct: 2, on: false }, { type: 'arpDim7', oct: 2, on: false },
+  { type: 'natural', oct: 2, on: false }, { type: 'chromatic', oct: 1, on: false }
+];
+// by Date.getDay(): 0 = Sunday. pts = loudness envelope 0..1 across one bow
 const TONE = [
-  { name: 'The Hourglass', shape: 'f > pp < f', how: 'Start full, hollow the middle of the stroke to a whisper, then bloom again into the turn.' },
-  { name: 'The Diamond (messa di voce)', shape: 'pp < ff > pp', how: 'Swell by speeding the bow and drifting toward the bridge; taper by lightening and drifting toward the fingerboard.' },
-  { name: 'The Ramp', shape: 'pp ‹‹‹‹ ff', how: 'Start near the fingerboard with a slow bow; add weight and speed while moving toward the bridge.' },
-  { name: 'The Bell', shape: 'ff ›››› pp', how: 'A clean, ringing attack with no crunch: release weight at once, then lift gradually into silence.' },
-  { name: 'The Organ Tone', shape: 'mf ———— mf', how: 'Transfer weight into the index finger toward the tip and lighten at the frog, so the volume never sags or bulges.' },
-  { name: 'The Wave', shape: 'p < f > p < f > p', how: 'Two blooms in one 8-beat bow, using small wrist and finger pulses rather than the arm.' },
-  { name: 'The Terrace', shape: 'ff | pp', how: 'An instant step at the bow’s midpoint: drop the weight and move to lane 4 without stopping the hair.' }
+  { name: 'The Hourglass', shape: 'f > pp < f', how: 'Start full, hollow the middle of the stroke to a whisper, then bloom again into the turn.', pts: [[0, .85], [.5, .08], [1, .85]] },
+  { name: 'The Diamond', shape: 'pp < ff > pp', how: 'Swell by speeding the bow and drifting toward the bridge; taper by lightening and drifting toward the fingerboard.', pts: [[0, .08], [.5, 1], [1, .08]] },
+  { name: 'The Ramp', shape: 'pp < ff', how: 'Start near the fingerboard with a slow bow; add weight and speed while moving toward the bridge.', pts: [[0, .06], [1, 1]] },
+  { name: 'The Bell', shape: 'ff > pp', how: 'A clean, ringing attack with no crunch: release weight at once, then lift gradually into silence.', pts: [[0, 1], [.06, .82], [1, .03]] },
+  { name: 'The Organ Tone', shape: 'mf = mf', how: 'Transfer weight into the index finger toward the tip and lighten at the frog, so the volume never sags or bulges.', pts: [[0, .55], [1, .55]] },
+  { name: 'The Wave', shape: 'p < f > p < f > p', how: 'Two blooms in one 8-beat bow, using small wrist and finger pulses rather than the arm.', pts: [[0, .15], [.25, .85], [.5, .15], [.75, .85], [1, .15]] },
+  { name: 'The Terrace', shape: 'ff | pp', how: 'An instant step at the bow’s midpoint: drop the weight and move toward the fingerboard without stopping the hair.', pts: [[0, .95], [.5, .95], [.5, .14], [1, .14]] }
 ];
 const MAJ_KEYS = ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb'];
 const MIN_KEYS = ['A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'D', 'G', 'C', 'F', 'Bb', 'Eb'];
@@ -36,29 +74,49 @@ const PC_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 
 const JUST = [0, 11.73, 3.91, 15.64, -13.69, -1.96, -9.78, 1.96, 13.69, -15.64, -3.91, -11.73];
 const MODES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10, 9, 11], chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] };
 
-const clone = o => JSON.parse(JSON.stringify(o));
-const uid = () => Math.random().toString(36).slice(2, 9);
-function load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } }
-const state = load();
-state.settings = Object.assign({ aRef: 440, dayStart: 4, keyOfWeek: 'D', timbre: 'cello', droneVol: 0.6, droneMode: 'root5', droneHigh: false, droneNote: 2, traceTuning: 'just', aec: false }, state.settings);
-state.metro = Object.assign({ bpm: 72, beats: 4, sub: 1, accent: true, ramp: { on: false, to: 120, step: 4, every: 2 } }, state.metro);
-if (!state.steps) state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), ...s }));
+function load(k) { try { return JSON.parse(localStorage.getItem(k)) || null; } catch (e) { return null; } }
+const state = load(KEY) || migrate(load(OLD_KEY));
+function migrate(o) {
+  const s = {};
+  if (!o) return s;
+  s.settings = o.settings; s.fing = o.fing; s.history = o.history;
+  if (o.steps) s.steps = o.steps.map(st => ({
+    id: st.id, name: st.name, min: st.min, note: st.note || '',
+    kind: st.rot === 'tone' ? 'tone' : st.preset === 'vibrato' ? 'vibrato' : st.rot === 'key' ? 'scales' : st.rot === 'kreutzer' ? 'study'
+      : st.tool === 'trace' ? 'pieces' : st.tool === 'drone' ? 'drone' : st.tool === 'metro' ? 'basic' : 'plain'
+  }));
+  return s;
+}
+state.settings = Object.assign({ aRef: 440, dayStart: 4, keyOfWeek: 'D', timbre: 'cello', droneVol: 0.6, droneMode: 'root5', droneHigh: false, traceTuning: 'just', aec: false, theme: 'dark' }, state.settings);
+state.metro = Object.assign({ beats: 4, sub: 1, accent: true }, state.metro || {});
+state.metro.ramp = Object.assign({ on: false, to: 160, step: 2, every: 4 }, state.metro.ramp && state.metro.ramp.step === 2 ? state.metro.ramp : {});
+if (!state.steps) state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s }));
+state.steps.forEach(s => { if (!KINDS[s.kind]) s.kind = 'plain'; });
 state.fing = Object.assign({ prefs: {}, ov: {} }, state.fing);
 state.history = state.history || [];
-state.scaleSel = Object.assign({ tonic: state.settings.keyOfWeek, type: 'major', oct: 2, start: null }, state.scaleSel);
-state.traceSel = Object.assign({ tonic: 'D', mode: 'major' }, state.traceSel);
+state.tempo = state.tempo || {};
+state.stepTools = state.stepTools || {};
+state.droneNote = state.droneNote || {};
+state.scaleList = state.scaleList || DEFAULT_SCALE_LIST.map(x => ({ ...x }));
+state.pieces = state.pieces || [
+  { name: 'Vivaldi A minor (RV 356), 1st mvt', focus: 'Crisp Baroque articulation; clean fast shifts to 3rd position.' },
+  { name: 'Vivaldi A minor (RV 356), 2nd mvt Largo', focus: 'Bar 2 shift into 5th; trills after the demisemiquavers; mf/p contrast beyond volume.' }
+];
+state.ui = Object.assign({ dockOpen: true, browse: { tonic: 'D', type: 'major', oct: 2 }, traceKey: { tonic: 'D', mode: 'major' } }, state.ui);
 let saveT = 0;
-function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }, 150); }
+function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 150); }
 function saveNow() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
 A.setARef(state.settings.aRef);
 A.Mic.aec = state.settings.aec;
+function applyTheme() { document.documentElement.dataset.theme = state.settings.theme; }
+applyTheme();
 
 /* ================= day + timer ================= */
 function dayKey(t = Date.now()) {
   const d = new Date(t - state.settings.dayStart * 3600e3);
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
-function weekday() { return new Date(Date.now() - state.settings.dayStart * 3600e3).getDay(); }
+const weekday = () => new Date(Date.now() - state.settings.dayStart * 3600e3).getDay();
 function ensureDay() {
   const k = dayKey();
   if (state.day && state.day.date === k) return false;
@@ -67,17 +125,15 @@ function ensureDay() {
     const rec = state.steps.map(s => ({ name: s.name, min: s.min, el: Math.round((state.day.prog[s.id] || {}).el || 0), done: !!(state.day.prog[s.id] || {}).done }));
     if (rec.some(r => r.el > 0 || r.done)) { state.history.unshift({ date: state.day.date, steps: rec }); state.history = state.history.slice(0, 120); }
   }
-  state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false };
+  state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} } };
   save();
   return true;
 }
-const curStep = () => state.steps[Math.min(state.day.idx, state.steps.length - 1)];
+const curStep = () => state.steps[clamp(state.day.idx, 0, state.steps.length - 1)];
 const prog = id => (state.day.prog[id] = state.day.prog[id] || { el: 0, done: false });
 function elapsed(step) {
   const p = state.day.prog[step.id] || { el: 0 };
-  let e = p.el;
-  if (state.day.running && curStep() && curStep().id === step.id) e += (Date.now() - state.day.since) / 1000;
-  return e;
+  return p.el + (state.day.running && curStep() && curStep().id === step.id ? (Date.now() - state.day.since) / 1000 : 0);
 }
 function startTimer() {
   if (state.day.finished || !state.steps.length) return;
@@ -85,41 +141,39 @@ function startTimer() {
 }
 function pauseTimer(at) {
   const d = state.day; if (!d || !d.running) return;
-  const st = state.steps[Math.min(d.idx, state.steps.length - 1)];
+  const st = state.steps[clamp(d.idx, 0, state.steps.length - 1)];
   if (st) prog(st.id).el += Math.max(0, ((at || Date.now()) - d.since) / 1000);
   d.running = false; save(); wake(false);
 }
-function doneStep() {
-  const d = state.day, wasRunning = d.running || true;
+function stopStepAudio() { A.Metro.stop(); A.Drone.stop(); droneOwner = null; }
+function leaveStep(complete) {
+  const d = state.day;
   pauseTimer();
-  prog(curStep().id).done = true;
+  if (complete) prog(curStep().id).done = true;
+  stopStepAudio();
   const n = state.steps.length;
   let next = -1;
   for (let k = 1; k <= n; k++) { const j = (d.idx + k) % n; if (!prog(state.steps[j].id).done) { next = j; break; } }
-  if (next < 0) { d.finished = true; save(); toast('Routine complete for today'); }
-  else { d.idx = next; if (wasRunning) startTimer(); }
-  save(); render();
+  if (next < 0 || (!complete && next === d.idx)) {
+    if (complete) { d.finished = true; save(); go('practice'); return; }
+    toast('This is the only section left'); startTimer(); return;
+  }
+  d.idx = next; startTimer(); save(); go('practice');
 }
 function jumpTo(i) {
-  const was = state.day.running; pauseTimer();
-  state.day.idx = i; state.day.finished = false;
-  if (was) startTimer();
-  save(); render();
+  pauseTimer(); stopStepAudio();
+  const d = state.day; d.idx = i; d.finished = false; d.tuned = true;
+  prog(state.steps[i].id).done = false;
+  startTimer(); save(); go('practice');
 }
-function timerClass(el, target) {
-  if (el <= target) return 'ok';
-  return el <= target + Math.max(0.25 * target, 120) ? 'warn' : 'over';
-}
+function timerClass(el, target) { if (el <= target) return 'ok'; return el <= target + Math.max(0.25 * target, 120) ? 'warn' : 'over'; }
 const fmt = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
-const fmtMin = m => m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60 ? (m % 60) + 'm' : '') : m + ' min';
-
-// away detection: a gap of more than 5 minutes pauses the clock at the moment you left
+const fmtMin = m => m >= 60 ? Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60) + 'm' : '') : m + ' min';
 const AWAY = 5 * 60e3;
 function checkAway() {
   const d = state.day; if (!d) return;
-  const now = Date.now();
-  if (d.running && now - d.lastSeen > AWAY) { pauseTimer(d.lastSeen); toast('Paused while you were away'); }
-  d.lastSeen = now; save();
+  if (d.running && Date.now() - d.lastSeen > AWAY) { pauseTimer(d.lastSeen); toast('Paused while you were away. Tap the timer to carry on.'); }
+  d.lastSeen = Date.now(); save();
 }
 let wakeLock = null;
 async function wake(on) {
@@ -129,304 +183,346 @@ async function wake(on) {
   } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { if (ensureDay()) toast('New day: starting from step 1'); checkAway(); if (state.day.running) wake(true); render(); }
+  if (document.visibilityState === 'visible') { if (ensureDay()) { stopStepAudio(); go('practice'); } checkAway(); if (state.day.running) wake(true); render(); }
   else { state.day.lastSeen = Date.now(); saveNow(); }
 });
 setInterval(() => { if (document.visibilityState === 'visible' && state.day) { state.day.lastSeen = Date.now(); save(); } }, 15000);
+document.addEventListener('pointerdown', () => { try { A.getCtx(); } catch (e) {} }, true);
 
-function rotationText(step) {
-  if (step.rot === 'tone') { const t = TONE[weekday()]; return { title: 'Today: ' + t.name + ' · ' + t.shape, body: t.how }; }
-  if (step.rot === 'kreutzer') { const b = (weekday() + 6) % 7 + 1; return { title: 'Today: bowing ' + b, body: 'Bowings rotate 1 to 7, Monday to Sunday.' }; }
-  if (step.rot === 'key') { const k = state.settings.keyOfWeek; return { title: 'Key of the week: ' + S.prettyName(k) + ' major / ' + S.prettyName(relMinor(k)) + ' minor', body: 'Major, harmonic and melodic minor, arpeggios, plus variations and improvisation.' }; }
-  return null;
-}
-function relMinor(maj) { const sp = S.spellDegrees(maj, S.TYPES.major.asc)[5]; return S.LETTERS[sp.li] + (sp.acc > 0 ? '#'.repeat(sp.acc) : 'b'.repeat(-sp.acc)); }
-
-/* ================= toast + navigation ================= */
+/* ================= routing ================= */
 let toastT = 0;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3200); }
-const VIEWS = ['routine', 'tuner', 'drone', 'trace', 'scales', 'settings'];
-let view = 'routine';
-function go(v) { if (!VIEWS.includes(v)) v = 'routine'; if (location.hash !== '#' + v) history.replaceState(null, '', '#' + v); view = v; render(); }
+const ROUTES = ['practice', 'tuner', 'drone', 'metro', 'trace', 'scales', 'settings', 'edit'];
+const TOOL_TITLES = { tuner: 'Tuner', drone: 'Drone', metro: 'Metronome', trace: 'Intonation trace', scales: 'Scales', settings: 'Settings', edit: 'Edit routine' };
+let route = 'practice';
+function go(r) { if (!ROUTES.includes(r)) r = 'practice'; if (location.hash !== '#' + r) history.replaceState(null, '', '#' + r); route = r; closeMenu(); render(); }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
-$('#nav').addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
-
 let cleanup = [];
 function render() {
-  cleanup.forEach(f => f()); cleanup = [];
+  cleanup.forEach(f => { try { f(); } catch (e) {} }); cleanup = [];
   ensureDay();
-  $$('#nav [data-go]').forEach(b => b.classList.toggle('cur', b.dataset.go === view));
-  const el = $('#view');
-  ({ routine: vRoutine, tuner: vTuner, drone: vDrone, trace: vTrace, scales: vScales, settings: vSettings })[view](el);
-  renderMini();
+  const c = $('#content');
+  c.innerHTML = ''; c.style.justifyContent = '';
+  renderTop();
+  const dock = $('#dock'); dock.hidden = true;
+  if (route === 'practice') {
+    if (!state.day.tuned) vTune(c);
+    else if (state.day.finished || !state.steps.length) vFinished(c);
+    else vPractice(c);
+  } else ({ tuner: vTunerTool, drone: vDroneTool, metro: vMetroTool, trace: vTraceTool, scales: vScalesTool, settings: vSettings, edit: vEdit })[route](c);
 }
 
-/* ================= mini bar (all tools) ================= */
-function renderMini() {
-  const m = $('#mini');
-  if (view === 'routine' || !state.steps.length) { m.hidden = true; return; }
-  m.hidden = false;
-  const st = curStep(), i = state.day.idx;
-  m.innerHTML = state.day.finished
-    ? `<div class="nm">Routine complete for today</div><button class="ghost" data-act="routine">Open routine</button>`
-    : `<div class="nm"><small>${i + 1}/${state.steps.length}</small>${esc(st.name)}</div><span class="tm" id="mini-tm"></span><div class="bar"><i id="mini-bar"></i></div>
-       <button id="mini-tog"></button><button class="primary" id="mini-done">Done</button>`;
-  const tog = $('#mini-tog'); if (tog) tog.onclick = () => { state.day.running ? pauseTimer() : startTimer(); tickMini(); };
-  const dn = $('#mini-done'); if (dn) dn.onclick = doneStep;
-  const ro = m.querySelector('[data-act]'); if (ro) ro.onclick = () => go('routine');
-  tickMini();
+/* ================= top bar ================= */
+function renderTop() {
+  const t = $('#top');
+  const practiceMain = route === 'practice';
+  const inRoutine = state.day.tuned && !state.day.finished && state.steps.length;
+  let title;
+  if (practiceMain && !state.day.tuned) title = '<b>Tune up</b>';
+  else if (practiceMain && !inRoutine) title = '<b>Today</b>';
+  else if (practiceMain) title = `<small>${state.day.idx + 1}/${state.steps.length}</small><b>${esc(curStep().name)}</b>`;
+  else title = `<b>${TOOL_TITLES[route]}</b>${inRoutine ? `<small>· ${esc(curStep().name)}</small>` : ''}`;
+  t.innerHTML = `<button class="icon ghost" id="tb-menu" aria-label="Menu">${I.menu}</button>
+    ${practiceMain ? '' : `<button class="ghost" id="tb-back" style="padding:0 10px 0 4px;display:flex;align-items:center">${I.back}Practice</button>`}
+    <div class="title">${title}</div>
+    ${inRoutine ? `<button class="tm ok" id="tb-tm" aria-label="Pause or resume the timer"><span id="tb-tmv">0:00</span><small id="tb-tgt"></small><span id="tb-ic"></span></button>
+    <button class="next" id="tb-next">Next ›</button>` : ''}
+    ${inRoutine ? '<div class="prog"><i id="tb-prog"></i></div>' : ''}`;
+  $('#tb-menu').onclick = openMenu;
+  const b = $('#tb-back'); if (b) b.onclick = () => go('practice');
+  const tm = $('#tb-tm'); if (tm) tm.onclick = () => { state.day.running ? pauseTimer() : startTimer(); tickTop(); };
+  const nx = $('#tb-next'); if (nx) nx.onclick = openNextSheet;
+  tickTop();
 }
-function tickMini() {
-  const tm = $('#mini-tm'); if (!tm || !state.day) return;
-  const st = curStep(), el = elapsed(st), tg = st.min * 60, c = timerClass(el, tg);
-  tm.textContent = fmt(el); tm.className = 'tm ' + c;
-  const b = $('#mini-bar'); b.style.width = Math.min(100, el / tg * 100) + '%'; b.className = c === 'ok' ? '' : c;
-  $('#mini-tog').textContent = state.day.running ? 'Pause' : 'Start';
+function tickTop() {
+  const v = $('#tb-tmv'); if (!v || !state.day || state.day.finished) return;
+  const st = curStep(), e = elapsed(st), tg = st.min * 60, c = timerClass(e, tg);
+  v.textContent = fmt(e); $('#tb-tm').className = 'tm ' + c;
+  $('#tb-tgt').textContent = '/ ' + fmt(tg);
+  $('#tb-ic').innerHTML = state.day.running ? '' : I.play;
+  const p = $('#tb-prog'); p.style.width = Math.min(100, e / tg * 100) + '%'; p.className = c === 'ok' ? '' : c;
+  const big = $('#hero-tm'); if (big) { big.textContent = fmt(e); big.className = 'big tm ' + c; }
 }
-setInterval(() => { if (document.visibilityState !== 'visible') return; tickMini(); if (view === 'routine') tickRoutine(); }, 500);
+setInterval(() => { if (document.visibilityState === 'visible') tickTop(); }, 500);
 
-/* ================= routine view ================= */
-let editing = false;
-function vRoutine(el) {
-  const d = state.day, steps = state.steps;
-  if (!steps.length) editing = true;
-  const st = curStep();
-  const totalPlan = steps.reduce((a, s) => a + s.min, 0);
-  let left;
-  if (!steps.length) left = `<div class="card cur"><h1>No steps yet</h1><p class="muted">Add a step to build your routine.</p></div>`;
-  else if (d.finished) {
-    const used = steps.reduce((a, s) => a + elapsed(s), 0);
-    left = `<div class="card cur"><div class="muted">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-      <h1>Routine complete</h1><p>${fmt(used)} practised against ${fmtMin(totalPlan)} planned.</p>
-      <div class="btns"><button id="rt-again">Go back to a step</button></div></div>`;
-  } else {
-    const rot = rotationText(st);
-    left = `<div class="card cur">
-      <div class="muted">Step ${d.idx + 1} of ${steps.length}</div>
-      <h1>${esc(st.name)}</h1>
-      ${rot ? `<div class="rot"><b>${esc(rot.title)}</b><span class="muted small">${esc(rot.body)}</span></div>` : ''}
-      <div class="tm ok" id="rt-tm"><span id="rt-el">0:00</span><small> / ${fmt(st.min * 60)}</small></div>
-      <div class="bar"><i id="rt-bar"></i></div>
-      <div class="btns"><button id="rt-tog"></button><button class="primary" id="rt-done">Done</button>
-      ${st.tool !== 'none' ? `<button id="rt-tool">Open ${esc(TOOLS[st.tool].toLowerCase())}</button>` : ''}</div>
-      ${st.note ? `<p class="muted">${esc(st.note)}</p>` : ''}
-    </div>`;
-  }
-  const seg = steps.map((s, i) => `<div style="flex:${s.min}" class="${i === d.idx && !d.finished ? 'cur' : ''}" title="${esc(s.name)}"><i data-seg="${i}"></i></div>`).join('');
-  let right;
-  if (editing) {
-    right = `<div class="card"><div class="row"><h2 class="grow">Edit routine</h2><button class="primary" id="ed-done">Finished</button></div>
-      <p class="muted small">Total <span id="ed-total">${fmtMin(totalPlan)}</span>. Use the arrows to reorder.</p>
-      <ol class="steps edit">${steps.map((s, i) => `<li data-i="${i}">
-        <input type="text" value="${esc(s.name)}" data-f="name" aria-label="Step name">
-        <input type="number" min="1" max="240" value="${s.min}" data-f="min" aria-label="Minutes">
-        <select data-f="tool" aria-label="Tool">${Object.entries(TOOLS).map(([k, v]) => `<option value="${k}" ${k === s.tool ? 'selected' : ''}>${v}</option>`).join('')}</select>
-        <span class="acts"><button data-mv="-1" aria-label="Move up">↑</button><button data-mv="1" aria-label="Move down">↓</button><button data-del aria-label="Delete">✕</button></span>
-        <select data-f="rot" aria-label="Rotation" style="grid-column:1/-1">${Object.entries(ROTS).map(([k, v]) => `<option value="${k}" ${k === s.rot ? 'selected' : ''}>Show: ${v}</option>`).join('')}</select>
-        <input type="text" value="${esc(s.note || '')}" data-f="note" placeholder="Notes for this step" style="grid-column:1/-1" aria-label="Notes">
-      </li>`).join('')}</ol>
-      <div class="row" style="margin-top:12px"><button id="ed-add">Add step</button><span class="grow"></span><button class="ghost" id="ed-reset">Reset to default routine</button></div></div>`;
-  } else {
-    right = `<div class="card day"><div class="row"><h2 class="grow">Today</h2><span class="muted small" id="rt-sum"></span><button class="ghost" id="ed-open">Edit routine</button></div>
-      <div class="seg">${seg}</div>
-      <ol class="steps">${steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && !d.finished ? 'cur' : ''}">
-        <span class="n">${prog(s.id).done ? '✓' : i + 1}</span><span class="nm">${esc(s.name)}</span><span class="t" data-t="${i}"></span></li>`).join('')}</ol></div>`;
-  }
-  el.innerHTML = `<div class="routine">${left}${right}</div>`;
-  const on = (id, fn) => { const b = $('#' + id, el); if (b) b.onclick = fn; };
-  on('rt-tog', () => { d.running ? pauseTimer() : startTimer(); tickRoutine(); });
-  on('rt-done', doneStep);
-  on('rt-tool', () => openTool(st));
-  on('rt-again', () => { d.finished = false; save(); render(); });
-  on('ed-open', () => { editing = true; render(); });
-  on('ed-done', () => { editing = false; save(); render(); });
-  on('ed-add', () => { steps.push({ id: uid(), name: 'New step', min: 10, tool: 'none', rot: 'none', note: '' }); save(); render(); });
-  on('ed-reset', () => { if (!confirmInline('ed-reset', 'Tap again to reset')) return; state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), ...s })); d.idx = 0; save(); render(); });
-  if (!editing) $$('.steps li', el).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
-  else {
-    $$('.edit li', el).forEach(li => {
-      const i = +li.dataset.i;
-      $$('[data-f]', li).forEach(inp => inp.onchange = () => {
-        const f = inp.dataset.f; steps[i][f] = f === 'min' ? Math.max(1, +inp.value || 1) : inp.value; save();
-        const t = $('#ed-total'); if (t) t.textContent = fmtMin(steps.reduce((a, s) => a + s.min, 0));
-      });
-      $$('[data-mv]', li).forEach(b => b.onclick = () => {
-        const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return;
-        const cur = curStep();
-        [steps[i], steps[j]] = [steps[j], steps[i]];
-        d.idx = Math.max(0, steps.indexOf(cur)); save(); render();
-      });
-      $('[data-del]', li).onclick = () => {
-        if (!confirmInline(null, 'Tap ✕ again to delete', li)) return;
-        const cur = curStep(); steps.splice(i, 1);
-        d.idx = Math.max(0, steps.indexOf(cur)); if (d.idx < 0) d.idx = 0; save(); render();
-      };
+/* ================= next sheet ================= */
+function openNextSheet() {
+  const sh = $('#sheet'), st = curStep();
+  sh.className = 'sheet'; sh.hidden = false;
+  sh.innerHTML = `<div class="box"><div class="muted small">${esc(st.name)} · ${fmt(elapsed(st))} so far</div>
+    <button class="primary" id="ns-done">Complete section</button>
+    <button id="ns-later">Come back later</button>
+    <button class="ghost" id="ns-cancel">Cancel</button></div>`;
+  const close = () => { sh.hidden = true; };
+  sh.onclick = e => { if (e.target === sh) close(); };
+  $('#ns-done').onclick = () => { close(); leaveStep(true); };
+  $('#ns-later').onclick = () => { close(); leaveStep(false); };
+  $('#ns-cancel').onclick = close;
+}
+
+/* ================= menu ================= */
+function openMenu() {
+  const m = $('#menu'); m.hidden = false;
+  const d = state.day;
+  m.innerHTML = `<div class="drawer" role="dialog" aria-label="Menu">
+    <div class="row"><b class="grow" style="font-size:18px">Today</b><span class="muted small">${fmt(state.steps.reduce((a, s) => a + elapsed(s), 0))} of ${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>
+    <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><span>${esc(s.name)}</span><span class="t">${fmt(elapsed(s))} / ${s.min}m</span></li>`).join('')}</ol>
+    <button class="ghost" data-r="edit" style="justify-self:start;display:flex;gap:8px;align-items:center">${I.edit}Edit routine</button>
+    <h4>Tools</h4>
+    <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="settings">${I.gear}Settings</button></div>
+  </div>`;
+  m.onclick = e => { if (e.target === m) closeMenu(); };
+  $$('[data-r]', m).forEach(b => b.onclick = () => go(b.dataset.r));
+  $$('.mlist li', m).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
+}
+function closeMenu() { $('#menu').hidden = true; }
+
+/* ================= tune-up ================= */
+function vTune(c) {
+  c.innerHTML = `<div class="hero"><div><div id="tune"></div>
+    <div class="row" style="justify-content:center;margin-top:18px"><button class="ghost" id="tu-skip">Skip</button><button class="primary" id="tu-go" style="min-height:56px;padding:0 28px;font-size:18px">Start routine ›</button></div></div></div>`;
+  mountTuner($('#tune'));
+  const startR = () => { refTone(null); state.day.tuned = true; state.day.idx = 0; startTimer(); save(); go('practice'); };
+  $('#tu-go').onclick = startR; $('#tu-skip').onclick = startR;
+}
+
+/* ================= finished ================= */
+function vFinished(c) {
+  const used = state.steps.reduce((a, s) => a + elapsed(s), 0), plan = state.steps.reduce((a, s) => a + s.min, 0);
+  c.innerHTML = `<div class="hero"><div><div class="muted">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+    <h1 style="font-size:clamp(34px,5vw,56px);margin:6px 0">Routine complete</h1>
+    <p class="muted">${fmt(used)} practised · ${fmtMin(plan)} planned</p>
+    <button style="margin-top:14px" id="fin-menu">Go back to a section</button></div></div>`;
+  $('#fin-menu').onclick = openMenu;
+}
+
+/* ================= practice view ================= */
+function toolOn(st, tool) { const o = state.stepTools[st.id]; return o && tool in o ? o[tool] : !!KINDS[st.kind].tools[tool]; }
+function vPractice(c) {
+  const st = curStep(), K = KINDS[st.kind];
+  const tools = Object.keys(K.tools);
+  const on = tools.filter(t => toolOn(st, t));
+  const ctx = practiceContext(st);
+  let main = '';
+  if (st.note) main += `<div class="muted small">${esc(st.note)}</div>`;
+  if (st.kind === 'tone') main += '<div class="panel tone" id="m-tone"></div>';
+  if (st.kind === 'scales') main += '<div class="panel" id="m-scales"></div>';
+  if (st.kind === 'pieces') main += '<div class="panel" id="m-pieces"></div>';
+  const hasMain = ['tone', 'scales', 'pieces'].includes(st.kind);
+  if (!hasMain && !on.length) main += `<div class="hero"><div><div class="big tm ok" id="hero-tm">0:00</div><p class="muted">of ${fmtMin(st.min)}</p></div></div>`;
+  const order = ['metro', 'drone', 'trace'].filter(t => on.includes(t));
+  main += `<div class="grid" id="tools-grid">${order.map(t => `<div class="panel" id="p-${t}" style="${t === 'trace' ? 'grid-column:1/-1' : ''}"></div>`).join('')}</div>`;
+  c.innerHTML = main;
+  if (!hasMain && order.length === 1 && order[0] !== 'trace') { $('#tools-grid').style.cssText = 'max-width:560px;width:100%;margin:0 auto'; }
+  if (!hasMain && on.length) c.style.justifyContent = 'center';
+  if (st.kind === 'tone') mountTone($('#m-tone'));
+  if (st.kind === 'scales') mountScalesStep($('#m-scales'), ctx);
+  if (st.kind === 'pieces') mountPieces($('#m-pieces'));
+  if (on.includes('metro')) mountMetro($('#p-metro'), { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || 80 });
+  if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
+  if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: st.kind !== 'scales' && st.kind !== 'vibrato' });
+  // tool switches along the bottom
+  const dock = $('#dock');
+  if (tools.length) {
+    dock.hidden = false; dock.classList.toggle('open', state.ui.dockOpen);
+    dock.innerHTML = `<button class="tt" id="dk-t">Tools ${I.up}</button>` + (state.ui.dockOpen ? tools.map(t => `<button class="sw ${on.includes(t) ? 'on' : ''}" data-tool="${t}"><span class="k"></span>${TOOL_NAMES[t]}</button>`).join('') : '');
+    $('#dk-t').onclick = () => { state.ui.dockOpen = !state.ui.dockOpen; save(); render(); };
+    $$('[data-tool]', dock).forEach(b => b.onclick = () => {
+      const t = b.dataset.tool; const o = state.stepTools[st.id] = state.stepTools[st.id] || {};
+      o[t] = !toolOn(st, t);
+      if (!o[t] && t === 'metro') A.Metro.stop();
+      if (!o[t] && t === 'drone') { A.Drone.stop(); droneOwner = null; }
+      save(); render();
     });
   }
-  tickRoutine();
+  tickTop();
 }
-// two-tap confirmation without dialogs
-let confirmKey = null, confirmT = 0;
-function confirmInline(key, msg, el) {
-  const k = key || (el && el.dataset.i + ':del');
-  if (confirmKey === k && Date.now() - confirmT < 3000) { confirmKey = null; return true; }
-  confirmKey = k; confirmT = Date.now(); toast(msg); return false;
-}
-function tickRoutine() {
-  const d = state.day; if (!d || !state.steps.length) return;
-  const st = curStep();
-  const elx = $('#rt-el');
-  if (elx && !d.finished) {
-    const e = elapsed(st), tg = st.min * 60, c = timerClass(e, tg);
-    elx.textContent = fmt(e); $('#rt-tm').className = 'tm ' + c;
-    const b = $('#rt-bar'); b.style.width = Math.min(100, e / tg * 100) + '%'; b.className = c === 'ok' ? '' : c;
-    $('#rt-tog').textContent = d.running ? 'Pause' : (e > 0 ? 'Resume' : 'Start');
+// context for the current step: which key the drone and trace lanes follow
+function practiceContext(st) {
+  const pcOfName = t => { const p = S.parseName(t); return S.pcOf(p.li, p.acc); };
+  if (st.kind === 'scales') {
+    return {
+      drone: { key: st.id, get: () => pcOfName(currentScaleItem() ? currentScaleItem().tonic : state.settings.keyOfWeek), set: null, fixedLabel: 'follows the scale' },
+      lanes: () => { const i = currentScaleItem(); return i ? { tonic: i.tonic, mode: i.type === 'chromatic' ? 'chromatic' : S.TYPES[i.type].minor ? 'minor' : 'major' } : { tonic: state.settings.keyOfWeek, mode: 'major' }; }
+    };
   }
-  $$('[data-seg]').forEach(i => { const s = state.steps[+i.dataset.seg]; if (s) i.style.width = Math.min(100, elapsed(s) / (s.min * 60) * 100) + '%'; });
-  $$('[data-t]').forEach(t => { const s = state.steps[+t.dataset.t]; if (s) t.textContent = fmt(elapsed(s)) + ' / ' + s.min + 'm'; });
-  const sum = $('#rt-sum'); if (sum) sum.textContent = fmt(state.steps.reduce((a, s) => a + elapsed(s), 0)) + ' of ' + fmtMin(state.steps.reduce((a, s) => a + s.min, 0));
-}
-function openTool(st) {
-  if (st.preset === 'vibrato') Object.assign(state.metro, { bpm: 60, beats: 4, sub: 1, ramp: { on: true, to: 300, step: 10, every: 2 } });
-  if (st.rot === 'key' || st.tool === 'trace') {
-    state.scaleSel.tonic = state.settings.keyOfWeek; state.scaleSel.type = 'major'; state.scaleSel.start = null;
-    state.traceSel = { tonic: state.settings.keyOfWeek, mode: 'major' };
-  }
-  save();
-  go(st.tool === 'metro' ? 'drone' : st.tool);
-}
-
-/* ================= shared mic helper ================= */
-async function ensureMic(btn) {
-  try { await A.Mic.start(); return true; }
-  catch (e) { toast(location.protocol === 'file:' ? 'The microphone needs the app to be opened from its web address.' : 'Microphone access was blocked. Allow it in the browser’s site settings.'); return false; }
-}
-const noteName = m => PC_NAMES[((m % 12) + 12) % 12];
-
-/* ================= tuner ================= */
-function vTuner(el) {
-  el.innerHTML = `<div class="tuner">
-    <div class="tn-note" id="tn-note">–</div>
-    <svg class="meter" id="tn-meter" viewBox="0 0 720 90" aria-hidden="true"></svg>
-    <div class="tn-cents" id="tn-cents">${A.Mic.running ? 'Play a note' : ''}</div>
-    <div class="muted" id="tn-freq"></div>
-    ${A.Mic.running ? '' : '<button class="primary" id="tn-mic" style="min-height:56px">Start listening</button>'}
-    <div class="muted small">Reference tones</div>
-    <div class="strings">${['G', 'D', 'A', 'E'].map((s, i) => `<button data-s="${i}" class="${refOn === i ? 'on' : ''}">${s}</button>`).join('')}</div>
-    <div class="row"><label class="muted small" for="tn-a">A =</label><select id="tn-a">${[438, 439, 440, 441, 442, 443, 444].map(v => `<option ${v === state.settings.aRef ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="muted small">Hz</span></div>
-  </div>`;
-  const meter = $('#tn-meter');
-  let ticks = '';
-  for (let c = -50; c <= 50; c += 5) { const x = 360 + c * 6.6; ticks += `<line x1="${x}" x2="${x}" y1="${c % 25 ? 58 : 50}" y2="70" stroke="currentColor" opacity="${c % 25 ? .35 : .7}" stroke-width="2"/>`; }
-  meter.innerHTML = `<rect x="${360 - 10 * 6.6}" y="20" width="${20 * 6.6}" height="54" rx="6" fill="var(--good)" opacity=".14"/>${ticks}
-    <text x="30" y="88" fill="currentColor" opacity=".6" font-size="14">−50</text><text x="676" y="88" fill="currentColor" opacity=".6" font-size="14">+50</text>
-    <line id="tn-needle" x1="360" x2="360" y1="14" y2="76" stroke="var(--ink)" stroke-width="5" stroke-linecap="round"/>`;
-  $$('.strings button', el).forEach(b => b.onclick = () => { const i = +b.dataset.s; refTone(refOn === i ? null : i); vTuner(el); });
-  $('#tn-a').onchange = e => { state.settings.aRef = +e.target.value; A.setARef(state.settings.aRef); save(); };
-  const mb = $('#tn-mic'); if (mb) mb.onclick = async () => { if (await ensureMic()) vTuner(el); };
-  let sm = null, lastSeen = 0;
-  const off = A.Mic.on(ev => {
-    const needle = $('#tn-needle'); if (!needle) return;
-    if (ev.midi == null) { if (performance.now() - lastSeen > 900) { $('#tn-note').textContent = '–'; needle.setAttribute('opacity', .25); } return; }
-    lastSeen = performance.now();
-    const n = Math.round(ev.midi), c = (ev.midi - n) * 100;
-    sm = sm == null || Math.abs(sm - c) > 30 ? c : sm * 0.7 + c * 0.3;
-    $('#tn-note').innerHTML = esc(noteName(n)) + '<sub>' + (Math.floor(n / 12) - 1) + '</sub>';
-    const x = 360 + Math.max(-52, Math.min(52, sm)) * 6.6;
-    needle.setAttribute('x1', x); needle.setAttribute('x2', x); needle.setAttribute('opacity', 1);
-    const col = Math.abs(sm) <= 5 ? 'var(--good)' : Math.abs(sm) <= 15 ? 'var(--warn)' : 'var(--bad)';
-    needle.setAttribute('stroke', col);
-    $('#tn-cents').textContent = (sm >= 0 ? '+' : '−') + Math.abs(sm).toFixed(0) + ' cents';
-    $('#tn-cents').style.color = col;
-    $('#tn-freq').textContent = ev.freq.toFixed(1) + ' Hz';
-  });
-  cleanup.push(off);
-}
-let refOn = null;
-function refTone(i) {
-  refOn = i;
-  if (i == null) { A.Drone.stop(); return; }
-  A.Drone.start([S.OPEN[i]], state.settings.timbre, state.settings.droneVol);
-}
-
-/* ================= drone + metronome ================= */
-function droneNotes() {
-  const s = state.settings;
-  const base = 55 + ((s.droneNote - 7 + 12) % 12) + (s.droneHigh ? 12 : 0);   // G3..F#4, or an octave up
-  return s.droneMode === 'root' ? [base] : s.droneMode === 'root8' ? [base, base + 12] : [base, base + 7];
-}
-function startDrone() { refOn = null; A.Drone.start(droneNotes(), state.settings.timbre, state.settings.droneVol); }
-function setDroneKey(tonic) { const p = S.parseName(tonic); state.settings.droneNote = S.pcOf(p.li, p.acc); save(); }
-function vDrone(el) {
-  const s = state.settings, m = state.metro, playing = A.Drone.playing && refOn == null;
-  const segBtns = (name, opts, val) => `<div class="seg-ctl" data-seg="${name}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(val) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
-  const rootM = droneNotes()[0];
-  el.innerHTML = `<div class="two">
-    <div class="card">
-      <div class="row"><h2 class="grow">Drone</h2><span class="muted">${esc(noteName(rootM))}${Math.floor(rootM / 12) - 1}</span></div>
-      <div class="notes12">${PC_NAMES.map((n, i) => `<button data-pc="${i}" class="${i === s.droneNote ? 'on' : ''}">${n}</button>`).join('')}</div>
-      <fieldset><legend>Notes</legend>${segBtns('droneMode', [['root', 'Root'], ['root5', 'Root + 5th'], ['root8', 'Root + octave']], s.droneMode)}</fieldset>
-      <fieldset><legend>Register</legend>${segBtns('droneHigh', [[false, 'G3 to F♯4'], [true, 'Octave higher']], s.droneHigh)}</fieldset>
-      <fieldset><legend>Sound</legend>${segBtns('timbre', [['cello', 'Cello'], ['organ', 'Organ'], ['sine', 'Pure']], s.timbre)}</fieldset>
-      <fieldset><legend>Volume</legend><input type="range" min="0.05" max="1" step="0.05" value="${s.droneVol}" id="dr-vol"></fieldset>
-      <button class="big-play ${playing ? 'on' : 'primary'}" id="dr-play">${playing ? 'Stop drone' : 'Play drone'}</button>
-    </div>
-    <div class="card">
-      <div class="row"><h2 class="grow">Metronome</h2><span class="muted small" id="mt-info"></span></div>
-      <div class="bpm" id="mt-bpm">${m.bpm}</div><div class="muted small" style="text-align:center">bpm</div>
-      <div class="row" style="justify-content:center;margin-top:8px">${[-5, -1, 1, 5].map(v => `<button data-d="${v}">${v > 0 ? '+' : '−'}${Math.abs(v)}</button>`).join('')}<button id="mt-tap">Tap</button></div>
-      <input type="range" min="30" max="300" step="1" value="${m.bpm}" id="mt-range" aria-label="Tempo">
-      <div class="beats" id="mt-beats">${Array.from({ length: m.beats }, (_, i) => `<i class="${i === 0 && m.accent ? 'acc' : ''}"></i>`).join('')}</div>
-      <div class="row"><fieldset style="margin:0"><legend>Beats per bar</legend><select id="mt-beats-sel">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 12].map(v => `<option ${v === m.beats ? 'selected' : ''}>${v}</option>`).join('')}</select></fieldset>
-        <fieldset style="margin:0"><legend>Subdivision</legend>${segBtns('sub', [[1, '♩'], [2, '2'], [3, '3'], [4, '4']], m.sub)}</fieldset>
-        <fieldset style="margin:0"><legend>Accent</legend>${segBtns('accent', [[true, 'On'], [false, 'Off']], m.accent)}</fieldset></div>
-      <fieldset><legend>Tempo ramp</legend><div class="row">${segBtns('rampOn', [[false, 'Off'], [true, 'On']], m.ramp.on)}
-        <span class="small muted">to</span><input type="number" id="rp-to" value="${m.ramp.to}" min="30" max="300" style="width:84px">
-        <span class="small muted">by</span><input type="number" id="rp-step" value="${m.ramp.step}" min="1" max="50" style="width:70px">
-        <span class="small muted">every</span><input type="number" id="rp-every" value="${m.ramp.every}" min="1" max="32" style="width:70px"><span class="small muted">bars</span></div></fieldset>
-      <button class="big-play ${A.Metro.on ? 'on' : 'primary'}" id="mt-play">${A.Metro.on ? 'Stop metronome' : 'Start metronome'}</button>
-    </div></div>`;
-  $$('[data-pc]', el).forEach(b => b.onclick = () => { s.droneNote = +b.dataset.pc; save(); if (playing) startDrone(); vDrone(el); });
-  $$('.seg-ctl', el).forEach(g => g.onclick = e => {
-    const b = e.target.closest('button'); if (!b) return;
-    const k = g.dataset.seg; let v = b.dataset.v; v = v === 'true' ? true : v === 'false' ? false : isNaN(+v) ? v : +v;
-    if (k === 'rampOn') m.ramp.on = v; else if (k in m) m[k] = v; else s[k] = v;
-    save();
-    if (['droneMode', 'droneHigh', 'timbre'].includes(k) && playing) startDrone();
-    if (A.Metro.on) Object.assign(A.Metro, { sub: m.sub, accent: m.accent, ramp: m.ramp });
-    vDrone(el);
-  });
-  $('#dr-vol').oninput = e => { s.droneVol = +e.target.value; A.Drone.setVolume(s.droneVol); save(); };
-  $('#dr-play').onclick = () => { if (playing) A.Drone.stop(); else startDrone(); vDrone(el); };
-  const setBpm = v => { m.bpm = Math.max(30, Math.min(300, Math.round(v))); A.Metro.bpm = m.bpm; $('#mt-bpm').textContent = m.bpm; $('#mt-range').value = m.bpm; save(); };
-  $$('[data-d]', el).forEach(b => b.onclick = () => setBpm(m.bpm + +b.dataset.d));
-  $('#mt-range').oninput = e => setBpm(+e.target.value);
-  let taps = [];
-  $('#mt-tap').onclick = () => { const t = performance.now(); taps = taps.filter(x => t - x < 2500); taps.push(t); if (taps.length > 1) setBpm(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1))); };
-  $('#mt-beats-sel').onchange = e => { m.beats = +e.target.value; A.Metro.beats = m.beats; save(); vDrone(el); };
-  const rp = () => { m.ramp.to = +$('#rp-to').value || m.ramp.to; m.ramp.step = Math.max(1, +$('#rp-step').value || 1); m.ramp.every = Math.max(1, +$('#rp-every').value || 1); A.Metro.ramp = m.ramp; save(); };
-  ['#rp-to', '#rp-step', '#rp-every'].forEach(q => $(q).onchange = rp);
-  $('#mt-play').onclick = () => {
-    if (A.Metro.on) A.Metro.stop();
-    else A.Metro.start({ bpm: m.bpm, beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp });
-    vDrone(el);
+  return {
+    drone: { key: st.id, get: () => state.droneNote[st.id] != null ? state.droneNote[st.id] : pcOfName(state.settings.keyOfWeek), set: v => { state.droneNote[st.id] = v; save(); } },
+    lanes: () => state.ui.traceKey
   };
+}
+
+/* ================= tone shape ================= */
+function mountTone(el) {
+  let day = weekday();
+  const draw = () => {
+    const t = TONE[day];
+    const W = 600, H = 170, mid = H / 2;
+    const top = t.pts.map(([x, y]) => [20 + x * (W - 40), mid - y * (mid - 12)]);
+    const bot = t.pts.map(([x, y]) => [20 + x * (W - 40), mid + y * (mid - 12)]).reverse();
+    const d = 'M' + top.concat(bot).map(p => p.map(v => v.toFixed(1)).join(',')).join('L') + 'Z';
+    el.innerHTML = `<div class="row"><div class="grow"><div class="muted small">${day === weekday() ? 'Today’s shape' : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day] + '’s shape'}</div><h2>${t.name}</h2></div>
+      <button class="icon" id="tn-prev" aria-label="Previous shape">‹</button><button class="icon" id="tn-next" aria-label="Next shape">›</button></div>
+      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Dynamic shape ${esc(t.shape)}"><line x1="20" x2="${W - 20}" y1="${mid}" y2="${mid}" stroke="var(--line)" stroke-width="2"/>
+        <path d="${d}" fill="var(--acc)" opacity=".85"/><text x="20" y="${H - 3}" fill="var(--mute)" font-size="9">frog</text><text x="${W - 20}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="end">tip</text></svg>
+      <div style="font-size:20px;font-weight:600;letter-spacing:.02em">${esc(t.shape)}</div><p class="muted" style="margin:6px 0 0">${esc(t.how)} Both down-bow and up-bow, about a minute per string.</p>`;
+    $('#tn-prev', el).onclick = () => { day = (day + 6) % 7; draw(); };
+    $('#tn-next', el).onclick = () => { day = (day + 1) % 7; draw(); };
+  };
+  draw();
+}
+
+/* ================= metronome panel ================= */
+let metroOwner = null;
+function mountMetro(el, o) {
+  const m = state.metro;
+  const getB = () => o.daily ? (state.day.tempo[o.key] || o.daily) : (state.tempo[o.key] || o.def || 80);
+  const setB = v => { v = clamp(Math.round(v), 30, 300); if (o.daily) state.day.tempo[o.key] = v; else state.tempo[o.key] = v; if (A.Metro.on && metroOwner === o.key) A.Metro.bpm = v; save(); };
+  let adv = !!o.adv;
+  const showB = () => { const b = $('#mb', el); if (b) b.firstChild.textContent = getB(); const r = $('#mt-range', el); if (r) r.value = getB(); };
+  const draw = () => {
+    const running = A.Metro.on && metroOwner === o.key;
+    el.innerHTML = `<button class="icon ghost more" aria-label="More metronome options">${I.more}</button>
+      <div class="metro"><div class="bpmrow">
+        <button class="play ${running ? 'on' : 'primary'}" aria-label="${running ? 'Stop' : 'Start'}">${running ? I.stop : I.play}</button>
+        <div class="bpm" id="mb">${getB()}<small>bpm</small></div></div>
+        <div class="nudge">${[-5, -1, 1, 5].map(v => `<button data-d="${v}">${v > 0 ? '+' : '−'}${Math.abs(v)}</button>`).join('')}</div>
+        ${adv ? `<div class="adv">
+          <div class="row"><div><div class="lbl">Beats per bar</div><div class="seg-ctl" data-k="beats">${[1, 2, 3, 4, 6].map(v => `<button data-v="${v}" class="${m.beats === v ? 'on' : ''}">${v}</button>`).join('')}</div></div>
+          <div><div class="lbl">Subdivision</div><div class="seg-ctl" data-k="sub">${[[1, '♩'], [2, '♫'], [3, '3'], [4, '4']].map(([v, l]) => `<button data-v="${v}" class="${m.sub === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+          <div><div class="lbl">Accent first beat</div><div class="seg-ctl" data-k="accent"><button data-v="1" class="${m.accent ? 'on' : ''}">On</button><button data-v="0" class="${m.accent ? '' : 'on'}">Off</button></div></div></div>
+          <div><div class="lbl">Speed up</div><div class="row"><div class="seg-ctl" data-k="ramp"><button data-v="0" class="${m.ramp.on ? '' : 'on'}">Off</button><button data-v="1" class="${m.ramp.on ? 'on' : ''}">On</button></div>
+            ${m.ramp.on ? `<span class="small muted">+</span><input type="number" id="rp-step" value="${m.ramp.step}" min="1" max="20" style="width:64px"><span class="small muted">bpm every</span><input type="number" id="rp-every" value="${m.ramp.every}" min="1" max="32" style="width:64px"><span class="small muted">bars, up to</span><input type="number" id="rp-to" value="${m.ramp.to}" min="30" max="300" style="width:76px">` : ''}</div></div>
+          <div class="row"><button id="mt-tap">Tap tempo</button><input type="range" min="30" max="300" value="${getB()}" id="mt-range" class="grow" aria-label="Tempo"></div>
+          ${o.daily ? `<div class="muted small">This step starts at ${o.daily} bpm each day.</div>` : ''}
+        </div>` : ''}</div>`;
+    $('.more', el).onclick = () => { adv = !adv; draw(); };
+    $('.play', el).onclick = () => {
+      if (A.Metro.on && metroOwner === o.key) A.Metro.stop();
+      else { A.Metro.stop(); metroOwner = o.key; A.Metro.start({ bpm: getB(), beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp }); }
+      draw();
+    };
+    $$('[data-d]', el).forEach(b => b.onclick = () => { setB(getB() + +b.dataset.d); showB(); });
+    $$('.seg-ctl', el).forEach(g => g.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return; const k = g.dataset.k, v = +b.dataset.v;
+      if (k === 'ramp') m.ramp.on = !!v; else if (k === 'accent') m.accent = !!v; else m[k] = v;
+      Object.assign(A.Metro, { beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp }); save(); draw();
+    });
+    const rp = () => { m.ramp.step = clamp(+$('#rp-step', el).value || 2, 1, 20); m.ramp.every = clamp(+$('#rp-every', el).value || 4, 1, 32); m.ramp.to = clamp(+$('#rp-to', el).value || 160, 30, 300); save(); };
+    ['#rp-step', '#rp-every', '#rp-to'].forEach(q => { const i = $(q, el); if (i) i.onchange = rp; });
+    const r = $('#mt-range', el); if (r) r.oninput = () => { setB(+r.value); showB(); };
+    let taps = [];
+    const tp = $('#mt-tap', el); if (tp) tp.onclick = () => { const t = performance.now(); taps = taps.filter(x => t - x < 2500); taps.push(t); if (taps.length > 1) { setB(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1))); showB(); } };
+  };
+  draw();
   A.Metro.onTick = info => {
-    const dots = $$('#mt-beats i'); if (!dots.length) return;
-    dots.forEach((d, i) => d.classList.toggle('hit', i === info.beat));
-    if (info.bpm !== +$('#mt-bpm').textContent) { $('#mt-bpm').textContent = info.bpm; $('#mt-range').value = info.bpm; m.bpm = info.bpm; save(); }
-    $('#mt-info').textContent = 'Bar ' + (info.bar + 1);
+    if (metroOwner !== o.key) return;
+    const b = $('#mb', el); if (!b) return;
+    if (info.bpm !== getB()) { setB(info.bpm); showB(); }
+    b.classList.add('flash'); b.classList.toggle('acc', info.beat === 0 && m.accent && m.beats > 1);
+    setTimeout(() => b.classList.remove('flash'), 90);
   };
   cleanup.push(() => { A.Metro.onTick = null; });
 }
 
-/* ================= intonation trace ================= */
-const live = [];                    // {t, midi|null}
-let rec = null;                     // {start, data:[], blob, url}
-let review = null;                  // {data, url, dur}
-let traceBlind = false;
+/* ================= drone panel ================= */
+let droneOwner = null;
+function droneMidis(pc) {
+  const s = state.settings, base = 55 + ((pc - 7 + 12) % 12) + (s.droneHigh ? 12 : 0);
+  return s.droneMode === 'root' ? [base] : s.droneMode === 'root8' ? [base, base + 12] : [base, base + 7];
+}
+function startDrone(pc, owner) { refOn = null; droneOwner = owner; A.Drone.start(droneMidis(pc), state.settings.timbre, state.settings.droneVol); }
+function mountDrone(el, o) {
+  const s = state.settings;
+  let adv = !!o.adv;
+  const draw = () => {
+    const pc = o.get(), on = A.Drone.playing && droneOwner === o.key;
+    el.innerHTML = `<button class="icon ghost more" aria-label="More drone options">${I.more}</button>
+      <div class="drone"><button class="dbtn ${on ? 'on' : ''}" aria-label="${on ? 'Stop drone' : 'Play drone'}">${PC_NAMES[pc]}</button>
+      <div class="grow"><div class="lbl">${on ? 'Drone playing' : 'Drone off'}${o.fixedLabel ? ' · ' + o.fixedLabel : ''}</div>
+      <div class="seg-ctl" data-k="droneMode">${[['root', 'Root'], ['root5', '+ 5th'], ['root8', '+ octave']].map(([v, l]) => `<button data-v="${v}" class="${s.droneMode === v ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>
+      ${adv ? `<div class="adv" style="margin-top:12px">${o.set ? `<div><div class="lbl">Note</div><div class="notes12">${PC_NAMES.map((n, i) => `<button data-pc="${i}" class="${i === pc ? 'on' : ''}">${n}</button>`).join('')}</div></div>` : ''}
+        <div class="row"><div><div class="lbl">Register</div><div class="seg-ctl" data-k="droneHigh"><button data-v="0" class="${s.droneHigh ? '' : 'on'}">Low</button><button data-v="1" class="${s.droneHigh ? 'on' : ''}">High</button></div></div>
+        <div><div class="lbl">Sound</div><div class="seg-ctl" data-k="timbre">${[['cello', 'Cello'], ['organ', 'Organ'], ['sine', 'Pure']].map(([v, l]) => `<button data-v="${v}" class="${s.timbre === v ? 'on' : ''}">${l}</button>`).join('')}</div></div></div>
+        <div><div class="lbl">Volume</div><input type="range" min="0.05" max="1" step="0.05" value="${s.droneVol}" id="dr-vol"></div></div>` : ''}`;
+    $('.more', el).onclick = () => { adv = !adv; draw(); };
+    $('.dbtn', el).onclick = () => { if (on) { A.Drone.stop(); droneOwner = null; } else startDrone(o.get(), o.key); draw(); };
+    $$('.seg-ctl', el).forEach(g => g.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return; const k = g.dataset.k, v = b.dataset.v;
+      s[k] = k === 'droneHigh' ? v === '1' : v; save();
+      if (A.Drone.playing && droneOwner === o.key) startDrone(o.get(), o.key);
+      draw();
+    });
+    $$('[data-pc]', el).forEach(b => b.onclick = () => { o.set(+b.dataset.pc); if (A.Drone.playing && droneOwner === o.key) startDrone(o.get(), o.key); draw(); });
+    const vol = $('#dr-vol', el); if (vol) vol.oninput = () => { s.droneVol = +vol.value; A.Drone.setVolume(s.droneVol); save(); };
+  };
+  draw();
+  el._redraw = draw;
+}
+
+/* ================= tuner ================= */
+let refOn = null;
+function refTone(i) { refOn = i; if (i == null) { if (droneOwner === 'ref') { A.Drone.stop(); droneOwner = null; } return; } droneOwner = 'ref'; A.Drone.start([S.OPEN[i]], state.settings.timbre, state.settings.droneVol); }
+function mountTuner(el) {
+  const W = 400, cx = 200, cy = 215, R = 165;
+  const pt = (c, r) => { const a = Math.PI * (1 - (clamp(c, -50, 50) + 50) / 100); return [cx + r * Math.cos(a), cy - r * Math.sin(a)]; };
+  let ticks = '';
+  for (let c = -50; c <= 50; c += 5) {
+    const [x1, y1] = pt(c, R - (c % 25 ? 10 : 18)), [x2, y2] = pt(c, R);
+    const col = Math.abs(c) <= 5 ? 'var(--good)' : c < 0 ? 'var(--flat)' : 'var(--sharp)';
+    ticks += `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="${c % 25 ? 3 : 5}" stroke-linecap="round" opacity="${c % 25 ? .55 : .95}"/>`;
+  }
+  el.innerHTML = `<div class="tuner">
+    <svg class="dial" viewBox="0 0 ${W} 250" aria-hidden="true">${ticks}
+      <circle id="tu-glow" cx="${cx}" cy="${cy - 70}" r="64" fill="var(--good)" opacity="0"/>
+      <text id="tu-note" x="${cx}" y="${cy - 48}" text-anchor="middle" font-size="76" font-weight="700" fill="var(--ink)"></text>
+      <text id="tu-cents" x="${cx}" y="${cy - 8}" text-anchor="middle" font-size="20" font-weight="600" fill="var(--mute)">Play an open string</text>
+      <circle id="tu-dot" cx="${cx}" cy="${cy - R + 34}" r="13" fill="var(--ink)" opacity=".25"/>
+      <text x="${pt(-50, R)[0]}" y="${cy + 26}" font-size="13" fill="var(--flat)" text-anchor="middle">flat</text>
+      <text x="${pt(50, R)[0]}" y="${cy + 26}" font-size="13" fill="var(--sharp)" text-anchor="middle">sharp</text></svg>
+    <div id="tu-mic"></div>
+    <div class="strings">${['G', 'D', 'A', 'E'].map((s, i) => `<button data-s="${i}" class="${refOn === i ? 'on' : ''}" aria-label="Reference ${s}">${s}</button>`).join('')}</div>
+    <div class="muted small">Reference tones · A = ${state.settings.aRef} Hz</div></div>`;
+  $$('.strings button', el).forEach(b => b.onclick = () => { const i = +b.dataset.s; refTone(refOn === i ? null : i); $$('.strings button', el).forEach(x => x.classList.toggle('on', +x.dataset.s === refOn)); });
+  micGate($('#tu-mic', el), () => {});
+  let sm = null, last = 0, inTuneSince = 0;
+  const off = A.Mic.on(ev => {
+    const dot = $('#tu-dot', el); if (!dot) return;
+    if (ev.midi == null) { if (performance.now() - last > 900) { $('#tu-note', el).textContent = ''; $('#tu-cents', el).textContent = 'Play an open string'; $('#tu-cents', el).setAttribute('fill', 'var(--mute)'); dot.setAttribute('opacity', .25); $('#tu-glow', el).setAttribute('opacity', 0); inTuneSince = 0; } return; }
+    last = performance.now();
+    const n = Math.round(ev.midi), c = (ev.midi - n) * 100;
+    sm = sm == null || Math.abs(sm - c) > 30 ? c : sm * 0.75 + c * 0.25;
+    const [x, y] = pt(sm, R - 34);
+    dot.setAttribute('cx', x.toFixed(1)); dot.setAttribute('cy', y.toFixed(1)); dot.setAttribute('opacity', 1);
+    const good = Math.abs(sm) <= 5, col = good ? 'var(--good)' : sm < 0 ? 'var(--flat)' : 'var(--sharp)';
+    dot.setAttribute('fill', col);
+    $('#tu-note', el).textContent = PC_NAMES[((n % 12) + 12) % 12];
+    $('#tu-cents', el).textContent = good ? 'in tune' : (sm > 0 ? '+' : '−') + Math.abs(sm).toFixed(0) + ' cents';
+    $('#tu-cents', el).setAttribute('fill', col);
+    if (good) { inTuneSince = inTuneSince || performance.now(); const held = Math.min(1, (performance.now() - inTuneSince) / 2500); const g = $('#tu-glow', el); g.setAttribute('opacity', (0.12 + 0.3 * held).toFixed(2)); g.setAttribute('r', (56 + 18 * held).toFixed(1)); }
+    else { inTuneSince = 0; $('#tu-glow', el).setAttribute('opacity', 0); }
+  });
+  cleanup.push(off);
+}
+
+/* ================= microphone gate ================= */
+async function startMic() {
+  try { await A.Mic.start(); return true; }
+  catch (e) { toast(location.protocol === 'file:' ? 'The microphone needs the app to be opened from its web address.' : 'Microphone access was blocked. Allow it in the browser’s site settings.'); return false; }
+}
+function micGate(slot, onReady) {
+  if (A.Mic.running) { onReady(); return; }
+  slot.innerHTML = '<button class="primary" style="min-height:52px">Start listening</button>';
+  $('button', slot).onclick = async () => { if (await startMic()) { slot.innerHTML = ''; onReady(); } };
+  try {
+    navigator.permissions.query({ name: 'microphone' }).then(p => { if (p.state === 'granted' && !A.Mic.running) startMic().then(ok => { if (ok) { slot.innerHTML = ''; onReady(); } }); }).catch(() => {});
+  } catch (e) {}
+}
+
+/* ================= trace ================= */
+const live = [];
+let rec = null;
 A.Mic.on(ev => {
-  // drop single-frame jumps (octave errors) by requiring two agreeing frames
   const prev = A.Mic._prev; A.Mic._prev = ev.midi;
   let m = ev.midi;
   if (m != null && (prev == null || Math.abs(prev - m) > 0.6)) m = null;
@@ -437,259 +533,375 @@ A.Mic.on(ev => {
 });
 function laneInfo(tonic, mode) {
   const p = S.parseName(tonic), tpc = S.pcOf(p.li, p.acc);
-  const degs = mode === 'major' ? MODES.major : mode === 'minor' ? MODES.minor : MODES.chromatic;
   const spell = {};
-  const sp = S.spellDegrees(tonic, mode === 'minor' ? S.TYPES.natural.asc : S.TYPES.major.asc);
-  sp.forEach(x => { spell[S.pcOf(x.li, x.acc)] = S.LETTERS[x.li] + (x.acc > 0 ? '♯'.repeat(x.acc) : '♭'.repeat(-x.acc)); });
+  S.spellDegrees(tonic, mode === 'minor' ? S.TYPES.natural.asc : S.TYPES.major.asc).forEach(x => { spell[S.pcOf(x.li, x.acc)] = S.LETTERS[x.li] + (x.acc > 0 ? '♯'.repeat(x.acc) : '♭'.repeat(-x.acc)); });
   const flats = S.keySignature(tonic, mode === 'minor').count < 0;
   const name = pc => spell[pc] || (flats ? ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'] : ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'])[pc];
-  return { tpc, set: new Set(degs), name };
+  return { tpc, set: new Set(MODES[mode] || MODES.major), name };
 }
-function targetOf(m, info, just) { const deg = ((m - info.tpc) % 12 + 12) % 12; return m + (just ? JUST[deg] / 100 : 0); }
+const targetOf = (m, info, just) => m + (just ? JUST[((m - info.tpc) % 12 + 12) % 12] / 100 : 0);
 function nearest(p, info, just) {
   let best = null;
   for (let m = Math.floor(p) - 2; m <= Math.ceil(p) + 2; m++) {
-    const deg = ((m - info.tpc) % 12 + 12) % 12; if (!info.set.has(deg)) continue;
-    const t = targetOf(m, info, just), d = (p - t) * 100;
+    if (!info.set.has(((m - info.tpc) % 12 + 12) % 12)) continue;
+    const d = (p - targetOf(m, info, just)) * 100;
     if (!best || Math.abs(d) < Math.abs(best.dev)) best = { m, dev: d };
   }
   return best;
 }
-function devColor(d) { const a = Math.abs(d); return a <= 10 ? 'good' : a <= 25 ? 'warn' : 'bad'; }
-function vTrace(el) {
-  const ts = state.traceSel, just = state.settings.traceTuning === 'just';
-  const keys = ts.mode === 'minor' ? MIN_KEYS : MAJ_KEYS;
-  if (!keys.includes(ts.tonic)) ts.tonic = keys[0];
-  const dronePlaying = A.Drone.playing && refOn == null;
-  el.innerHTML = `<div class="trace">
-    <div class="row">
-      <select id="tr-key" aria-label="Key">${keys.map(k => `<option value="${k}" ${k === ts.tonic ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select>
-      <div class="seg-ctl" id="tr-mode">${['major', 'minor', 'chromatic'].map(k => `<button data-v="${k}" class="${k === ts.mode ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
-      <div class="seg-ctl" id="tr-tun"><button data-v="just" class="${just ? 'on' : ''}">Just</button><button data-v="et" class="${just ? '' : 'on'}">Equal</button></div>
-      <button id="tr-drone" class="${dronePlaying ? 'on' : ''}">Drone ${dronePlaying ? 'on' : 'off'}</button>
-      <button id="tr-blind" class="${traceBlind ? 'on' : ''}">Blind ${traceBlind ? 'on' : 'off'}</button>
+const devColor = d => { const a = Math.abs(d); return a <= 10 ? 'good' : a <= 25 ? 'warn' : 'bad'; };
+function colors() {
+  const probe = document.createElement('span'); document.body.appendChild(probe);
+  const out = {};
+  for (const k of ['ink', 'mute', 'line', 'good', 'warn', 'bad', 'acc', 'surf2', 'flat', 'sharp']) { probe.style.color = 'var(--' + k + ')'; out[k] = getComputedStyle(probe).color; }
+  probe.remove(); return out;
+}
+function mountTrace(el, o) {
+  let review = null, blind = false, audio = null;
+  const just = () => state.settings.traceTuning === 'just';
+  const head = () => {
+    const L = o.lanes();
+    el.innerHTML = `<div class="tracep"><div class="hdr">
+      ${o.keyPick ? `<select id="tr-key" aria-label="Key">${(L.mode === 'minor' ? MIN_KEYS : MAJ_KEYS).map(k => `<option value="${k}" ${k === L.tonic ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select>
+        <div class="seg-ctl" id="tr-mode">${['major', 'minor', 'chromatic'].map(k => `<button data-v="${k}" class="${k === L.mode ? 'on' : ''}">${k === 'chromatic' ? 'Chrom.' : k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>` : `<span class="muted small">${o.vibrato ? 'Vibrato view · lines mark metronome beats' : 'Lanes: ' + S.prettyName(L.tonic) + ' ' + L.mode}</span>`}
       <span class="grow"></span>
-      ${A.Mic.running ? (review ? '' : `<button id="tr-rec" class="${rec ? 'rec' : ''}">${rec ? 'Stop recording' : 'Record'}</button>`) : '<button class="primary" id="tr-mic">Start listening</button>'}
-    </div>
-    <div class="fig"><canvas id="tr-cv"></canvas><div class="hud" id="tr-hud"></div>${traceBlind && !review ? `<div class="blind" id="tr-blindmsg"><div>Trace hidden while you play.<br><span class="small">Record, then stop, to see how it went.</span></div></div>` : ''}</div>
-    ${review ? `<div class="review"><button class="primary" id="rv-play">Play</button><input type="range" id="rv-pos" min="0" max="1000" value="0" class="grow"><span id="rv-time" class="muted small">0:00</span><button id="rv-close">Back to live</button></div>` : `<div class="muted small">${just ? 'Lanes show just intonation against the drone root: thirds and sixths sit where they ring.' : 'Lanes show equal temperament (piano tuning).'} Green within 10 cents, yellow within 25.${dronePlaying ? ' With the drone on the speaker the trace can drop out: earbuds work best, or try drone cancellation in Settings.' : ''}</div>`}
-  </div>`;
-  $('#tr-key').onchange = e => { ts.tonic = e.target.value; save(); if (dronePlaying) { setDroneKey(ts.tonic); startDrone(); } vTrace(el); };
-  $('#tr-mode').onclick = e => { const b = e.target.closest('button'); if (!b) return; ts.mode = b.dataset.v; save(); vTrace(el); };
-  $('#tr-tun').onclick = e => { const b = e.target.closest('button'); if (!b) return; state.settings.traceTuning = b.dataset.v; save(); vTrace(el); };
-  $('#tr-drone').onclick = () => { if (dronePlaying) A.Drone.stop(); else { setDroneKey(ts.tonic); startDrone(); } vTrace(el); };
-  $('#tr-blind').onclick = () => { traceBlind = !traceBlind; vTrace(el); };
-  const mic = $('#tr-mic'); if (mic) mic.onclick = async () => { if (await ensureMic()) vTrace(el); };
-  const rb = $('#tr-rec'); if (rb) rb.onclick = async () => {
-    if (!rec) { if (!A.Mic.startRecording()) { toast('Recording is not supported in this browser'); return; } rec = { start: A.getCtx().currentTime, data: [] }; vTrace(el); }
-    else {
-      const r = rec; rec = null;
-      const blob = await A.Mic.stopRecording();
-      review = { data: r.data, url: blob ? URL.createObjectURL(blob) : null, dur: r.data.length ? r.data[r.data.length - 1].t : 0 };
-      vTrace(el);
+      ${o.vibrato ? '' : `<div class="seg-ctl" id="tr-tun"><button data-v="just" class="${just() ? 'on' : ''}">Just</button><button data-v="et" class="${just() ? '' : 'on'}">Equal</button></div>`}
+      <button class="icon" id="tr-blind" aria-label="Blind mode">${blind ? I.eyeoff : I.eye}</button>
+      ${review ? '' : `<button id="tr-rec" class="${rec && rec.owner === el ? 'rec' : ''}">${rec && rec.owner === el ? 'Stop' : '<span class="dot"></span> Record'}</button>`}
+      ${o.full ? '' : `<button class="icon" id="tr-full" aria-label="Open full trace">${I.expand}</button>`}
+      </div><div class="fig" style="--th:${o.height || 240}px"><canvas></canvas><div class="hud"></div><div class="blindmsg" ${blind && !review ? '' : 'hidden'}>Trace hidden while you play. Record, then stop, to see it.</div><div class="blindmsg" id="tr-gate" hidden></div></div>
+      ${review ? `<div class="row" style="margin-top:10px"><button class="primary" id="rv-play">Play</button><input type="range" id="rv-pos" min="0" max="1000" value="0" class="grow"><span id="rv-time" class="muted small"></span><button id="rv-close">Back to live</button></div>` : ''}</div>`;
+    const kk = $('#tr-key', el); if (kk) kk.onchange = () => { state.ui.traceKey.tonic = kk.value; save(); head(); };
+    const md = $('#tr-mode', el); if (md) md.onclick = e => { const b = e.target.closest('button'); if (!b) return; state.ui.traceKey.mode = b.dataset.v; const keys = b.dataset.v === 'minor' ? MIN_KEYS : MAJ_KEYS; if (!keys.includes(state.ui.traceKey.tonic)) state.ui.traceKey.tonic = keys[0]; save(); head(); };
+    const tn = $('#tr-tun', el); if (tn) tn.onclick = e => { const b = e.target.closest('button'); if (!b) return; state.settings.traceTuning = b.dataset.v; save(); head(); };
+    $('#tr-blind', el).onclick = () => { blind = !blind; head(); };
+    const fl = $('#tr-full', el); if (fl) fl.onclick = () => { if (!o.keyPick) { const L2 = o.lanes(); state.ui.traceKey = { tonic: L2.tonic, mode: L2.mode }; } go('trace'); };
+    const rb = $('#tr-rec', el); if (rb) rb.onclick = async () => {
+      if (!A.Mic.running) { toast('Start listening first'); return; }
+      if (!(rec && rec.owner === el)) { if (!A.Mic.startRecording()) { toast('Recording is not supported in this browser'); return; } rec = { start: A.getCtx().currentTime, data: [], owner: el }; head(); }
+      else { const r = rec; rec = null; const blob = await A.Mic.stopRecording(); review = { data: r.data, url: blob ? URL.createObjectURL(blob) : null, dur: r.data.length ? r.data[r.data.length - 1].t : 0, cursor: 0, off: r.start }; head(); }
+    };
+    if (audio) { audio.pause(); audio = null; }
+    if (review) {
+      audio = new Audio(review.url || '');
+      const pos = $('#rv-pos', el), pb = $('#rv-play', el);
+      pb.onclick = () => { if (audio.paused) { audio.play().catch(() => toast('Playback failed')); pb.textContent = 'Pause'; } else { audio.pause(); pb.textContent = 'Play'; } };
+      audio.onended = () => { pb.textContent = 'Play'; };
+      pos.oninput = () => { review.cursor = pos.value / 1000 * review.dur; audio.currentTime = review.cursor; };
+      $('#rv-close', el).onclick = () => { audio.pause(); if (review.url) URL.revokeObjectURL(review.url); review = null; head(); };
     }
+    if (!A.Mic.running) { const g = $('#tr-gate', el); g.hidden = false; micGate(g, () => { g.hidden = true; }); }
   };
-  let audio = null;
-  if (review) {
-    audio = new Audio(review.url || '');
-    const pos = $('#rv-pos'), pb = $('#rv-play');
-    pb.onclick = () => { if (audio.paused) { audio.play().catch(() => toast('Playback failed')); pb.textContent = 'Pause'; } else { audio.pause(); pb.textContent = 'Play'; } };
-    audio.onended = () => { pb.textContent = 'Play'; };
-    pos.oninput = () => { review.cursor = pos.value / 1000 * review.dur; audio.currentTime = review.cursor; };
-    $('#rv-close').onclick = () => { audio.pause(); if (review.url) URL.revokeObjectURL(review.url); review = null; vTrace(el); };
-    review.cursor = review.cursor || 0;
-  }
-  const cv = $('#tr-cv'), g = cv.getContext('2d');
-  const info = laneInfo(ts.tonic, ts.mode);
-  let center = null, raf = 0;
-  // canvas needs real colours, so resolve the CSS variables through a probe element
-  const probe = document.createElement('span'); probe.style.display = 'none'; document.body.appendChild(probe);
-  const colCache = {};
-  const css = n => { if (!colCache[n]) { probe.style.color = 'var(' + n + ')'; colCache[n] = getComputedStyle(probe).color; } return colCache[n]; };
-  const mq = matchMedia('(prefers-color-scheme: dark)'), resetCols = () => { for (const k in colCache) delete colCache[k]; };
-  mq.addEventListener('change', resetCols);
-  cleanup.push(() => { mq.removeEventListener('change', resetCols); probe.remove(); });
+  head();
+  let col = colors(), center = null, vcenter = null, raf = 0;
+  const mq = matchMedia('(prefers-color-scheme: dark)'), recol = () => { col = colors(); };
+  mq.addEventListener('change', recol);
   const draw = () => {
     raf = requestAnimationFrame(draw);
+    const cv = $('canvas', el); if (!cv) return;
+    const g = cv.getContext('2d');
     const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
+    if (!W || !H) return;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const col = { ink: css('--ink'), mute: css('--mute'), line: css('--line'), good: css('--good'), warn: css('--warn'), bad: css('--bad'), acc: css('--acc') };
-    const win = W < 600 ? 5 : 8;
-    let data, tEnd;
+    const win = o.vibrato ? 4 : (W < 600 ? 5 : 8);
+    const now = A.getCtx().currentTime;
+    let data, tEnd, toff = 0;
     if (review) {
-      if (audio && !audio.paused) { review.cursor = audio.currentTime; $('#rv-pos').value = review.dur ? review.cursor / review.dur * 1000 : 0; }
-      data = review.data; tEnd = Math.max(win * 0.6, review.cursor + win * 0.4);
-      $('#rv-time').textContent = fmt(review.cursor) + ' / ' + fmt(review.dur);
-    } else { data = rec ? rec.data : live; tEnd = rec ? (A.getCtx().currentTime - rec.start) : (live.length ? live[live.length - 1].t : 0); }
+      if (audio && !audio.paused) { review.cursor = audio.currentTime; const p = $('#rv-pos', el); if (p) p.value = review.dur ? review.cursor / review.dur * 1000 : 0; }
+      data = review.data; tEnd = Math.max(win * 0.6, review.cursor + win * 0.4); toff = review.off;
+      const tl = $('#rv-time', el); if (tl) tl.textContent = fmt(review.cursor) + ' / ' + fmt(review.dur);
+    } else if (rec && rec.owner === el) { data = rec.data; tEnd = now - rec.start; toff = rec.start; }
+    else { data = live; tEnd = live.length ? Math.max(live[live.length - 1].t, now - 0.05) : now; }
     const tStart = tEnd - win;
-    // follow the recent pitch
+    const x = t => (t - tStart) / win * (W - 64);
+    const hide = blind && !review;
+    const hud = $('.hud', el);
+    g.font = '13px system-ui,sans-serif'; g.textBaseline = 'middle';
+    if (o.vibrato) {
+      // zoomed view: one note, ±60 cents, with the metronome's beats as vertical lines
+      const recent = data.filter(d => d.midi != null && d.t > tEnd - 1 && d.t <= tEnd);
+      if (recent.length) vcenter = Math.round(recent.map(d => d.midi).sort((a, b) => a - b)[recent.length >> 1]);
+      const c0 = vcenter == null ? 69 : vcenter, span = 1.3;
+      const y = m => H / 2 - (m - c0) / span * H;
+      for (const cents of [-60, -40, -20, 0, 20, 40, 60]) {
+        const yy = y(c0 + cents / 100); g.strokeStyle = cents === 0 ? col.good : col.line; g.lineWidth = cents === 0 ? 2 : 1; g.setLineDash(cents === 0 ? [] : [3, 5]);
+        g.beginPath(); g.moveTo(0, yy); g.lineTo(W - 56, yy); g.stroke(); g.setLineDash([]);
+        g.fillStyle = cents === 0 ? col.good : col.mute; g.fillText(cents === 0 ? PC_NAMES[((c0 % 12) + 12) % 12] : (cents > 0 ? '+' : '') + cents, W - 48, yy);
+      }
+      for (const b of A.Metro.beatLog) {
+        const bt = b.t - toff; if (bt < tStart || bt > tEnd + 0.01) continue;
+        g.strokeStyle = b.beat === 0 ? col.acc : col.mute; g.globalAlpha = b.beat === 0 ? 0.8 : 0.45; g.lineWidth = b.beat === 0 ? 2 : 1;
+        g.beginPath(); g.moveTo(x(bt), 0); g.lineTo(x(bt), H); g.stroke(); g.globalAlpha = 1;
+      }
+      if (!hide) {
+        g.lineWidth = 3; g.lineCap = 'round'; g.strokeStyle = col.acc; let pp = null;
+        for (const d of data) {
+          if (d.t < tStart - 0.1 || d.t > tEnd || d.midi == null || Math.abs(d.midi - c0) > 0.8) { pp = null; continue; }
+          const p = [x(d.t), y(d.midi)];
+          if (pp && p[0] - pp[0] < 10) { g.beginPath(); g.moveTo(pp[0], pp[1]); g.lineTo(p[0], p[1]); g.stroke(); }
+          pp = p;
+        }
+        if (review) { g.strokeStyle = col.ink; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x(review.cursor), 0); g.lineTo(x(review.cursor), H); g.stroke(); }
+      }
+      // rate, width and highest point over the last 1.2 s
+      const tRef = review ? review.cursor : tEnd;
+      const seg = data.filter(d => d.midi != null && d.t > tRef - 1.2 && d.t <= tRef && Math.abs(d.midi - c0) < 0.8).map(d => ({ t: d.t, c: (d.midi - c0) * 100 }));
+      if (hud) {
+        if (seg.length > 25 && !hide) {
+          const cs = seg.map(s => s.c).sort((a, b) => a - b), lo = cs[Math.floor(cs.length * .05)], hi = cs[Math.floor(cs.length * .95)];
+          const mean = cs.reduce((a, b) => a + b, 0) / cs.length;
+          let cross = 0; for (let i = 1; i < seg.length; i++) if ((seg[i - 1].c - mean) * (seg[i].c - mean) < 0) cross++;
+          const dur = seg[seg.length - 1].t - seg[0].t, rate = dur > 0.3 ? cross / 2 / dur : 0;
+          hud.innerHTML = `<b>${rate ? rate.toFixed(1) : '–'}<small style="font-size:14px"> /s</small></b><span>${(hi - lo).toFixed(0)}¢ wide</span><br><span style="color:${hi > 8 ? col.warn : col.good};font-size:14px">top ${hi >= 0 ? '+' : '−'}${Math.abs(hi).toFixed(0)}¢</span>`;
+        } else hud.innerHTML = '';
+      }
+      return;
+    }
+    const L = o.lanes(), info = laneInfo(L.tonic, L.mode), J = just();
     const recent = data.filter(d => d.midi != null && d.t > tEnd - (review ? win : 1.5) && d.t <= tEnd).map(d => d.midi).sort((a, b) => a - b);
     const want = recent.length ? recent[recent.length >> 1] : (center == null ? 67 : center);
     center = center == null ? want : center + (want - center) * 0.08;
-    const span = H < 360 ? 9 : 13, lo = center - span / 2, hi = center + span / 2;
-    const y = m => H - (m - lo) / (hi - lo) * H, x = t => (t - tStart) / win * (W - 70);
-    // lanes
-    g.font = '13px system-ui,sans-serif'; g.textBaseline = 'middle';
+    const span = H < 260 ? 7 : H < 360 ? 9 : 13, lo = center - span / 2, hi = center + span / 2;
+    const y = m => H - (m - lo) / (hi - lo) * H;
     for (let m = Math.floor(lo); m <= Math.ceil(hi); m++) {
-      const deg = ((m - info.tpc) % 12 + 12) % 12, inS = info.set.has(deg);
-      const ty = y(targetOf(m, info, just));
-      if (inS) {
-        g.fillStyle = col.good; g.globalAlpha = 0.09; g.fillRect(0, y(targetOf(m, info, just) + 0.1), W, y(targetOf(m, info, just) - 0.1) - y(targetOf(m, info, just) + 0.1)); g.globalAlpha = 1;
-        g.strokeStyle = deg === 0 ? col.acc : col.line; g.lineWidth = deg === 0 ? 2 : 1; g.setLineDash([]);
-      } else { g.strokeStyle = col.line; g.lineWidth = 1; g.setLineDash([3, 5]); }
-      g.beginPath(); g.moveTo(0, ty); g.lineTo(W - 64, ty); g.stroke();
-      g.setLineDash([]);
-      if (inS || ts.mode === 'chromatic') { g.fillStyle = deg === 0 ? col.acc : col.mute; g.fillText(info.name(((m % 12) + 12) % 12) + (Math.floor(m / 12) - 1), W - 58, ty); }
+      const deg = ((m - info.tpc) % 12 + 12) % 12, inS = info.set.has(deg), tgt = targetOf(m, info, J), ty = y(tgt);
+      if (inS) { g.fillStyle = col.good; g.globalAlpha = 0.08; g.fillRect(0, y(tgt + 0.1), W, y(tgt - 0.1) - y(tgt + 0.1)); g.globalAlpha = 1; g.strokeStyle = deg === 0 ? col.acc : col.line; g.lineWidth = deg === 0 ? 2 : 1; }
+      else { g.strokeStyle = col.line; g.lineWidth = 1; g.setLineDash([3, 5]); }
+      g.beginPath(); g.moveTo(0, ty); g.lineTo(W - 56, ty); g.stroke(); g.setLineDash([]);
+      if (inS || L.mode === 'chromatic') { g.fillStyle = deg === 0 ? col.acc : col.mute; g.fillText(info.name(((m % 12) + 12) % 12) + (Math.floor(m / 12) - 1), W - 50, ty); }
     }
-    // the pitch line, coloured by deviation
-    const hide = traceBlind && !review;
     if (!hide) {
-      g.lineWidth = 3.5; g.lineCap = 'round';
-      let prevPt = null;
+      g.lineWidth = 3.5; g.lineCap = 'round'; let pp = null;
       for (const d of data) {
-        if (d.t < tStart - 0.1 || d.t > tEnd) { prevPt = null; continue; }
-        if (d.midi == null) { prevPt = null; continue; }
-        const n = nearest(d.midi, info, just);
-        const c = n ? col[devColor(n.dev)] : col.mute;
-        const pt = [x(d.t), y(d.midi)];
-        if (prevPt && pt[0] - prevPt[0] < 12) { g.strokeStyle = c; g.beginPath(); g.moveTo(prevPt[0], prevPt[1]); g.lineTo(pt[0], pt[1]); g.stroke(); }
-        prevPt = pt;
+        if (d.t < tStart - 0.1 || d.t > tEnd || d.midi == null) { pp = null; continue; }
+        const n = nearest(d.midi, info, J), p = [x(d.t), y(d.midi)];
+        if (pp && p[0] - pp[0] < 12) { g.strokeStyle = n ? col[devColor(n.dev)] : col.mute; g.beginPath(); g.moveTo(pp[0], pp[1]); g.lineTo(p[0], p[1]); g.stroke(); }
+        pp = p;
       }
       if (review) { g.strokeStyle = col.ink; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x(review.cursor), 0); g.lineTo(x(review.cursor), H); g.stroke(); }
     }
-    // HUD: current note and deviation
-    const hud = $('#tr-hud');
     if (hud) {
       let cur = null;
       if (review) { for (const d of data) { if (d.t > review.cursor) break; cur = d.midi != null ? d : (review.cursor - d.t < 0.15 ? cur : null); } }
       else { const l = data[data.length - 1]; cur = l && l.midi != null ? l : null; }
-      if (cur && !hide) { const n = nearest(cur.midi, info, just); hud.innerHTML = n ? `<b>${esc(info.name(((n.m % 12) + 12) % 12))}</b><span style="color:${col[devColor(n.dev)]}">${n.dev >= 0 ? '+' : '−'}${Math.abs(n.dev).toFixed(0)}¢</span>` : ''; }
+      if (cur && !hide) { const n = nearest(cur.midi, info, J); hud.innerHTML = n ? `<b>${esc(info.name(((n.m % 12) + 12) % 12))}</b><span style="color:${col[devColor(n.dev)]}">${n.dev >= 0 ? '+' : '−'}${Math.abs(n.dev).toFixed(0)}¢</span>` : ''; }
       else hud.innerHTML = '';
     }
   };
   draw();
-  cleanup.push(() => { cancelAnimationFrame(raf); if (audio) audio.pause(); });
+  cleanup.push(() => { cancelAnimationFrame(raf); mq.removeEventListener('change', recol); if (audio) audio.pause(); if (rec && rec.owner === el) { rec = null; A.Mic.stopRecording(); } });
 }
 
 /* ================= scales ================= */
-const TYPE_ORDER = ['major', 'harmonic', 'melodic', 'natural', 'arpMajor', 'arpMinor', 'chromatic'];
-let pendingEdit = null;
-function scaleData() {
-  const sel = state.scaleSel;
-  const minor = S.TYPES[sel.type].minor;
-  const keys = minor ? MIN_KEYS : MAJ_KEYS;
-  if (!keys.includes(sel.tonic)) sel.tonic = minor ? relMinor(state.settings.keyOfWeek) : state.settings.keyOfWeek;
-  if (!keys.includes(sel.tonic)) sel.tonic = keys[0];
-  let starts = S.startOctaves(sel.tonic, sel.type, sel.oct);
-  if (!starts.length) { sel.oct = Math.max(1, sel.oct - 1); starts = S.startOctaves(sel.tonic, sel.type, sel.oct); }
-  if (!starts.includes(sel.start)) sel.start = starts[0];
-  const notes = S.scaleNotes(sel.tonic, sel.type, sel.oct, sel.start);
-  const skey = [sel.tonic, sel.type, sel.oct, sel.start].join('|');
+function typeLabel(type) { const l = S.TYPES[type].label; return l.charAt(0).toLowerCase() + l.slice(1); }
+function scaleItems() {
+  const kow = state.settings.keyOfWeek;
+  return state.scaleList.filter(x => x.on).map(x => {
+    const tonic = S.bestSpelling(kow, S.TYPES[x.type].minor);
+    return { ...x, tonic, label: S.prettyName(tonic) + ' ' + typeLabel(x.type) };
+  });
+}
+function currentScaleItem() { const it = scaleItems(); return it[clamp(state.day.scales.i, 0, it.length - 1)] || null; }
+function getScale(tonic, type, oct, start) {
+  let starts = S.startOctaves(tonic, type, oct);
+  while (!starts.length && oct > 1) { oct--; starts = S.startOctaves(tonic, type, oct); }
+  if (!starts.includes(start)) start = starts[0];
+  const notes = S.scaleNotes(tonic, type, oct, start);
+  const skey = [tonic, type, oct, start].join('|');
   const ovs = state.fing.ov[skey] || {};
   const options = S.fingeringOptions(notes, ovs);
-  let optId = state.fing.prefs[skey] || 'default';
-  if (sel.opt && options.some(o => o.id === sel.opt)) optId = sel.opt;
-  const chosen = options.find(o => o.id === optId) || options[0];
-  return { sel, keys, starts, notes, skey, ovs, options, chosen };
+  const chosen = options.find(o => o.id === (state.fing.prefs[skey] || 'default')) || options[0];
+  return { tonic, type, oct, start, starts, notes, skey, ovs, options, chosen };
 }
-function vScales(el) {
-  const D = scaleData(), sel = D.sel, kow = state.settings.keyOfWeek;
-  const nOv = Object.keys(D.ovs).length;
-  const isDefault = (state.fing.prefs[D.skey] || 'default') === D.chosen.id;
-  el.innerHTML = `<div class="scales">
-    <div class="ctl">
-      <div class="kow"><div class="small muted">Key of the week</div><b>${S.prettyName(kow)} major / ${S.prettyName(relMinor(kow))} minor</b>
-        <div class="row" style="margin-top:8px"><button data-kw="maj">${S.prettyName(kow)} major</button><button data-kw="min">${S.prettyName(relMinor(kow))} minor</button></div></div>
-      <label>Type<select id="sc-type">${TYPE_ORDER.map(t => `<option value="${t}" ${t === sel.type ? 'selected' : ''}>${S.TYPES[t].label}</option>`).join('')}</select></label>
-      <label>Key<select id="sc-key">${D.keys.map(k => `<option value="${k}" ${k === sel.tonic ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select></label>
-      <label>Octaves<div class="seg-ctl" id="sc-oct">${[1, 2, 3].map(o => `<button data-v="${o}" class="${o === sel.oct ? 'on' : ''}" ${S.startOctaves(sel.tonic, sel.type, o).length ? '' : 'disabled'}>${o}</button>`).join('')}</div></label>
-      ${D.starts.length > 1 ? `<label>Starting note<select id="sc-start">${D.starts.map(o => `<option value="${o}" ${o === sel.start ? 'selected' : ''}>${S.prettyName(sel.tonic)}${o}</option>`).join('')}</select></label>` : ''}
-      <label>Fingering<select id="sc-opt">${D.options.map(o => `<option value="${o.id}" ${o.id === D.chosen.id ? 'selected' : ''}>${o.label}${(state.fing.prefs[D.skey] || 'default') === o.id ? ' (your default)' : ''}</option>`).join('')}</select></label>
-      <div class="row">${isDefault ? '' : '<button id="sc-def">Make this my default</button>'}${nOv ? `<button class="ghost" id="sc-clear">Clear ${nOv} custom finger${nOv > 1 ? 's' : ''}</button>` : ''}</div>
-      <div class="row"><button id="sc-drone" class="${A.Drone.playing && refOn == null ? 'on' : ''}">Drone on ${S.prettyName(sel.tonic)}</button><button id="sc-play">Play scale</button><button id="sc-trace">Trace</button></div>
-      <button class="ghost" id="sc-kow">Set ${S.prettyName(S.TYPES[sel.type].minor ? relMajor(sel.tonic) : sel.tonic)} major as key of the week</button>
-    </div>
-    <div><div class="score" id="score"></div><p class="muted small">Numbers above the notes are fingers (0 = open string); Roman numerals below show the position. Tap a note to change its fingering.</p></div>
-  </div>`;
-  const re = () => { save(); vScales(el); };
-  $$('[data-kw]', el).forEach(b => b.onclick = () => { sel.tonic = b.dataset.kw === 'maj' ? kow : relMinor(kow); sel.type = b.dataset.kw === 'maj' ? 'major' : 'harmonic'; sel.start = null; sel.opt = null; re(); });
-  $('#sc-type').onchange = e => { const wasMinor = S.TYPES[sel.type].minor; sel.type = e.target.value; const nowMinor = S.TYPES[sel.type].minor; if (wasMinor !== nowMinor) sel.tonic = nowMinor ? relMinor(sel.tonic) : relMajor(sel.tonic); sel.start = null; sel.opt = null; re(); };
-  $('#sc-key').onchange = e => { sel.tonic = e.target.value; sel.start = null; sel.opt = null; re(); };
-  $('#sc-oct').onclick = e => { const b = e.target.closest('button'); if (!b || b.disabled) return; sel.oct = +b.dataset.v; sel.start = null; sel.opt = null; re(); };
-  const ss = $('#sc-start'); if (ss) ss.onchange = e => { sel.start = +e.target.value; sel.opt = null; re(); };
-  $('#sc-opt').onchange = e => { sel.opt = e.target.value; re(); };
-  const df = $('#sc-def'); if (df) df.onclick = () => { state.fing.prefs[D.skey] = D.chosen.id; toast('Saved as your default for this scale'); re(); };
-  const cl = $('#sc-clear'); if (cl) cl.onclick = () => { delete state.fing.ov[D.skey]; re(); };
-  $('#sc-drone').onclick = () => { if (A.Drone.playing && refOn == null) A.Drone.stop(); else { setDroneKey(sel.tonic); startDrone(); } vScales(el); };
-  $('#sc-play').onclick = () => { const c = A.getCtx(); const t0 = c.currentTime + 0.1, dur = 0.42; D.notes.forEach((n, i) => A.playNote(n.midi, t0 + i * dur, dur * (i === D.notes.length - 1 ? 3 : 0.92), state.settings.timbre)); };
-  $('#sc-trace').onclick = () => { state.traceSel = { tonic: S.TYPES[sel.type].minor ? sel.tonic : sel.tonic, mode: sel.type === 'chromatic' ? 'chromatic' : S.TYPES[sel.type].minor ? 'minor' : 'major' }; save(); go('trace'); };
-  $('#sc-kow').onclick = () => { state.settings.keyOfWeek = S.TYPES[sel.type].minor ? relMajor(sel.tonic) : sel.tonic; toast('Key of the week: ' + S.prettyName(state.settings.keyOfWeek) + ' major'); re(); };
-  drawScore(D, el);
-}
-function relMajor(minTonic) { const sp = S.spellDegrees(minTonic, S.TYPES.natural.asc)[2]; return S.LETTERS[sp.li] + (sp.acc > 0 ? '#'.repeat(sp.acc) : 'b'.repeat(-sp.acc)); }
-function drawScore(D, el) {
-  const box = $('#score', el);
-  const { abc, spans } = S.toAbc(D.notes, D.chosen.result.states, D.sel.tonic, D.sel.type);
+function drawScore(box, D, onEdit) {
+  const { abc, spans } = S.toAbc(D.notes, D.chosen.result.states, D.tonic, D.type);
   const w = box.clientWidth || 700;
   try {
-    ABCJS.renderAbc('score', abc, {
-      add_classes: true, responsive: 'resize', staffwidth: Math.max(320, w - 30), scale: w > 800 ? 1.25 : 1.05,
+    ABCJS.renderAbc(box, abc, {
+      add_classes: true, responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.25 : 1.05,
       wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: w > 900 ? 3 : 2 },
-      foregroundColor: 'currentColor', selectionColor: '#2a9d8f', paddingtop: 10, paddingbottom: 10,
-      clickListener: (abcElem) => {
-        const sc = abcElem && abcElem.startChar; if (sc == null) return;
-        const i = spans.findIndex(s => sc >= s.start && sc < s.end);
-        if (i >= 0) editFinger(D, i, el);
-      }
+      foregroundColor: 'currentColor', selectionColor: '#3d9df3', paddingtop: 6, paddingbottom: 6,
+      clickListener: abcElem => { const sc = abcElem && abcElem.startChar; if (sc == null) return; const i = spans.findIndex(s => sc >= s.start && sc < s.end); if (i >= 0) editFinger(D, i, onEdit); }
     });
   } catch (e) { box.textContent = 'The score could not be drawn.'; }
 }
-function editFinger(D, i, el) {
+function scaleOptions(D, extra) {
+  const nOv = Object.keys(D.ovs).length;
+  return `<div class="adv" style="margin-top:10px"><div class="row">
+    <div><div class="lbl">Octaves</div><div class="seg-ctl" data-k="oct">${[1, 2, 3].map(o => `<button data-v="${o}" class="${o === D.oct ? 'on' : ''}" ${S.startOctaves(D.tonic, D.type, o).length ? '' : 'disabled'}>${o}</button>`).join('')}</div></div>
+    ${D.starts.length > 1 ? `<div><div class="lbl">Starting note</div><div class="seg-ctl" data-k="start">${D.starts.map(o => `<button data-v="${o}" class="${o === D.start ? 'on' : ''}">${S.prettyName(D.tonic)}${o}</button>`).join('')}</div></div>` : ''}
+    <div><div class="lbl">Fingering</div><select id="sc-opt">${D.options.map(o => `<option value="${o.id}" ${o.id === D.chosen.id ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div></div>
+    ${nOv ? `<button class="ghost" id="sc-clear" style="justify-self:start">Clear ${nOv} custom finger${nOv > 1 ? 's' : ''}</button>` : ''}
+    <div class="muted small">Tap a note to change its finger or string. Numbers above the notes are fingers; Roman numerals below are positions.</div>${extra || ''}</div>`;
+}
+function bindScaleOptions(root, D, onChange) {
+  $$('.seg-ctl[data-k]', root).forEach(g => g.onclick = e => { const b = e.target.closest('button'); if (!b || b.disabled) return; onChange(g.dataset.k, +b.dataset.v); });
+  const so = $('#sc-opt', root); if (so) so.onchange = () => { state.fing.prefs[D.skey] = so.value; save(); onChange(); };
+  const cl = $('#sc-clear', root); if (cl) cl.onclick = () => { delete state.fing.ov[D.skey]; save(); onChange(); };
+}
+function mountScalesStep(el, ctx) {
+  let opts = false;
+  const restartDrone = () => { if (A.Drone.playing && droneOwner === ctx.drone.key) startDrone(ctx.drone.get(), ctx.drone.key); const p = $('#p-drone'); if (p && p._redraw) p._redraw(); };
+  const draw = () => {
+    const items = scaleItems(), sc = state.day.scales;
+    sc.i = clamp(sc.i, 0, Math.max(0, items.length - 1));
+    const it = items[sc.i];
+    if (!it) { el.innerHTML = '<p class="muted">No scales are selected for today’s list.</p><button id="sc-edit">Choose scales</button>'; $('#sc-edit', el).onclick = drawEdit; return; }
+    const allDone = items.every(x => sc.done[x.type]);
+    const last = sc.i === items.length - 1;
+    const D = getScale(it.tonic, it.type, it.oct, it.start);
+    el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
+      <div class="scales"><ol class="check">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[x.type] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}"><span class="b">${sc.done[x.type] ? '✓' : ''}</span><span>${esc(x.label)}</span></li>`).join('')}</ol>
+      <div><div class="score" id="sc-score"></div>
+        <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
+        ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
+    drawScore($('#sc-score', el), D, draw);
+    $('.more', el).onclick = () => { opts = !opts; draw(); };
+    if (opts) {
+      bindScaleOptions(el, D, (k, v) => { const ref = state.scaleList.find(x => x.type === it.type); if (k === 'oct') { ref.oct = v; delete ref.start; } if (k === 'start') ref.start = v; save(); draw(); });
+      $('#sc-list', el).onclick = drawEdit;
+    }
+    $$('.check li', el).forEach(li => li.onclick = () => { sc.i = +li.dataset.i; delete sc.done[items[sc.i].type]; save(); draw(); restartDrone(); });
+    $('#sc-prev', el).onclick = () => { if (sc.i > 0) { sc.i--; delete sc.done[items[sc.i].type]; save(); draw(); restartDrone(); } };
+    $('#sc-next', el).onclick = () => {
+      sc.done[it.type] = true;
+      if (!last) sc.i++; else toast('All scales ticked off for today');
+      save(); draw(); restartDrone();
+    };
+  };
+  const drawEdit = () => {
+    el.innerHTML = `<div class="row"><b class="grow">Today’s scale list</b><button class="primary" id="se-done">Done</button></div>
+      <div class="row" style="margin:8px 0 12px"><span class="muted">Key of the week</span><select id="se-kow">${MAJ_KEYS.map(k => `<option value="${k}" ${k === state.settings.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select><span class="muted small">Major and minor both start on this note.</span></div>
+      <ol class="check" style="grid-auto-flow:row">${state.scaleList.map((x, i) => `<li data-i="${i}" class="${x.on ? 'done' : ''}"><span class="b">${x.on ? '✓' : ''}</span><span>${S.TYPES[x.type].label}</span></li>`).join('')}</ol>`;
+    $('#se-kow', el).onchange = e => { state.settings.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; save(); };
+    $$('.check li', el).forEach(li => li.onclick = () => { const x = state.scaleList[+li.dataset.i]; x.on = !x.on; save(); drawEdit(); });
+    $('#se-done', el).onclick = () => { draw(); restartDrone(); };
+  };
+  draw();
+}
+function editFinger(D, i, after) {
   const n = D.notes[i], cur = D.chosen.result.states[i], ov = D.ovs[i];
   const strings = S.OPEN.map((o, s) => ({ s, ok: n.midi >= o && n.midi - o <= 26 }));
   let selS = ov && ov.s != null ? ov.s : cur.s;
-  const pop = $('#pop');
+  const sh = $('#sheet'); sh.className = 'sheet center'; sh.hidden = false;
   const draw = () => {
-    pop.innerHTML = `<div class="card" role="dialog" aria-label="Edit fingering"><h2>${esc(S.noteLabel(n))}</h2>
-      <div><div class="small muted">String</div><div class="opts">${strings.map(x => `<button data-s="${x.s}" class="${x.s === selS ? 'on' : ''}" ${x.ok ? '' : 'disabled'}>${S.STRINGS[x.s]}</button>`).join('')}</div></div>
-      <div><div class="small muted">Finger</div><div class="opts">${[0, 1, 2, 3, 4].map(f => `<button data-f="${f}" class="${ov && ov.f === f && (ov.s == null || ov.s === selS) ? 'on' : (!ov && cur.f === f && cur.s === selS ? 'on' : '')}" ${f === 0 && n.midi !== S.OPEN[selS] ? 'disabled' : ''}>${f}</button>`).join('')}</div></div>
-      <div class="row"><button class="ghost" id="ef-reset">Use automatic</button><span class="grow"></span><button id="ef-close">Close</button></div></div>`;
-    $$('[data-s]', pop).forEach(b => b.onclick = () => { selS = +b.dataset.s; draw(); });
-    $$('[data-f]', pop).forEach(b => b.onclick = () => {
-      const all = state.fing.ov[D.skey] = state.fing.ov[D.skey] || {};
-      all[i] = { s: selS, f: +b.dataset.f }; pop.hidden = true; save(); vScales(el);
-    });
-    $('#ef-reset').onclick = () => { const all = state.fing.ov[D.skey]; if (all) { delete all[i]; if (!Object.keys(all).length) delete state.fing.ov[D.skey]; } pop.hidden = true; save(); vScales(el); };
-    $('#ef-close').onclick = () => { pop.hidden = true; };
+    sh.innerHTML = `<div class="box" role="dialog" aria-label="Edit fingering"><b style="font-size:20px">${esc(S.noteLabel(n))}</b>
+      <div class="lbl">String</div><div class="row">${strings.map(x => `<button data-s="${x.s}" class="icon ${x.s === selS ? 'on' : ''}" ${x.ok ? '' : 'disabled'}>${S.STRINGS[x.s]}</button>`).join('')}</div>
+      <div class="lbl">Finger</div><div class="row">${[0, 1, 2, 3, 4].map(f => `<button data-f="${f}" class="icon ${(ov ? ov.f === f && ov.s === selS : cur.f === f && cur.s === selS) ? 'on' : ''}" ${f === 0 && n.midi !== S.OPEN[selS] ? 'disabled' : ''}>${f}</button>`).join('')}</div>
+      <div class="row"><button class="ghost" id="ef-reset">Automatic</button><span class="grow"></span><button id="ef-close">Close</button></div></div>`;
+    $$('[data-s]', sh).forEach(b => b.onclick = () => { selS = +b.dataset.s; draw(); });
+    $$('[data-f]', sh).forEach(b => b.onclick = () => { const all = state.fing.ov[D.skey] = state.fing.ov[D.skey] || {}; all[i] = { s: selS, f: +b.dataset.f }; sh.hidden = true; save(); after(); });
+    $('#ef-reset', sh).onclick = () => { const all = state.fing.ov[D.skey]; if (all) { delete all[i]; if (!Object.keys(all).length) delete state.fing.ov[D.skey]; } sh.hidden = true; save(); after(); };
+    $('#ef-close', sh).onclick = () => { sh.hidden = true; };
   };
-  draw(); pop.hidden = false;
-  pop.onclick = e => { if (e.target === pop) pop.hidden = true; };
+  draw();
+  sh.onclick = e => { if (e.target === sh) sh.hidden = true; };
 }
 
+/* ================= pieces ================= */
+function mountPieces(el) {
+  let editing = false;
+  const draw = () => {
+    el.innerHTML = `<button class="icon ghost more" aria-label="${editing ? 'Finish editing' : 'Edit pieces'}">${editing ? '✓' : I.edit}</button><h3>Current pieces</h3>
+      <div class="pieces">${state.pieces.map((p, i) => editing
+        ? `<div class="piece"><input class="plain" data-i="${i}" data-f="name" value="${esc(p.name)}" style="font-weight:700;font-size:18px" aria-label="Piece name"><input class="plain muted" data-i="${i}" data-f="focus" value="${esc(p.focus)}" placeholder="What to focus on" aria-label="Focus"><div class="row"><span class="grow"></span><button class="ghost" data-del="${i}">Remove</button></div></div>`
+        : `<div class="piece"><b>${esc(p.name)}</b>${p.focus ? `<div class="muted">${esc(p.focus)}</div>` : ''}</div>`).join('')}
+      ${editing ? '<button id="pc-add" style="justify-self:start">Add piece</button>' : ''}</div>`;
+    $('.more', el).onclick = () => { editing = !editing; save(); draw(); };
+    $$('input[data-i]', el).forEach(inp => inp.oninput = () => { state.pieces[+inp.dataset.i][inp.dataset.f] = inp.value; save(); });
+    $$('[data-del]', el).forEach(b => b.onclick = () => { state.pieces.splice(+b.dataset.del, 1); save(); draw(); });
+    const add = $('#pc-add', el); if (add) add.onclick = () => { state.pieces.push({ name: 'New piece', focus: '' }); save(); draw(); };
+  };
+  draw();
+}
+
+/* ================= full tool screens ================= */
+function vTunerTool(c) { c.innerHTML = '<div class="hero"><div id="tune"></div></div>'; mountTuner($('#tune')); }
+function vDroneTool(c) {
+  c.innerHTML = '<div class="panel" id="p" style="max-width:640px;width:100%;margin:auto"></div>'; c.style.justifyContent = 'center';
+  mountDrone($('#p'), { key: 'tool', adv: true, get: () => state.droneNote.tool != null ? state.droneNote.tool : 2, set: v => { state.droneNote.tool = v; save(); } });
+}
+function vMetroTool(c) { c.innerHTML = '<div class="panel" id="p" style="max-width:640px;width:100%;margin:auto"></div>'; c.style.justifyContent = 'center'; mountMetro($('#p'), { key: 'tool', def: 80 }); }
+function vTraceTool(c) {
+  c.innerHTML = '<div class="panel" id="p"></div>';
+  const h = Math.max(260, c.clientHeight - 150);
+  mountTrace($('#p'), { full: true, keyPick: true, lanes: () => state.ui.traceKey, height: h });
+}
+function vScalesTool(c) {
+  const b = state.ui.browse;
+  let opts = false;
+  const draw = () => {
+    const minor = S.TYPES[b.type].minor, keys = minor ? MIN_KEYS : MAJ_KEYS;
+    if (!keys.includes(b.tonic)) b.tonic = S.bestSpelling(b.tonic, minor);
+    if (!keys.includes(b.tonic)) b.tonic = keys[0];
+    const D = getScale(b.tonic, b.type, b.oct, b.start);
+    c.innerHTML = `<div class="panel"><button class="icon ghost more" aria-label="Options">${I.more}</button>
+      <div class="row" style="padding-right:48px"><select id="bw-key" aria-label="Key">${keys.map(k => `<option value="${k}" ${k === b.tonic ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select>
+      <select id="bw-type" aria-label="Scale type">${Object.keys(S.TYPES).map(t => `<option value="${t}" ${t === b.type ? 'selected' : ''}>${S.TYPES[t].label}</option>`).join('')}</select>
+      <button id="bw-play">Play</button></div>
+      <div class="score" id="bw-score" style="margin-top:10px"></div>${opts ? scaleOptions(D) : ''}</div>`;
+    drawScore($('#bw-score', c), D, draw);
+    $('.more', c).onclick = () => { opts = !opts; draw(); };
+    $('#bw-key', c).onchange = e => { b.tonic = e.target.value; b.start = null; save(); draw(); };
+    $('#bw-type', c).onchange = e => { b.type = e.target.value; b.tonic = S.bestSpelling(b.tonic, S.TYPES[b.type].minor); b.start = null; save(); draw(); };
+    $('#bw-play', c).onclick = () => { const t0 = A.getCtx().currentTime + 0.1, dur = 0.42; D.notes.forEach((n, i) => A.playNote(n.midi, t0 + i * dur, dur * (i === D.notes.length - 1 ? 3 : 0.92), state.settings.timbre)); };
+    if (opts) bindScaleOptions(c, D, (k, v) => { if (k === 'oct') { b.oct = v; b.start = null; } if (k === 'start') b.start = v; save(); draw(); });
+  };
+  draw();
+}
+
+/* ================= edit routine ================= */
+function vEdit(c) {
+  const steps = state.steps;
+  c.innerHTML = `<div style="max-width:900px;width:100%;margin:0 auto;display:grid;gap:12px">
+    <div class="row"><span class="grow muted">Total <b id="ed-total">${fmtMin(steps.reduce((a, s) => a + s.min, 0))}</b></span><button id="ed-add">Add step</button><button class="primary" id="ed-done">Done</button></div>
+    <ol class="editlist">${steps.map((s, i) => `<li data-i="${i}">
+      <input type="text" value="${esc(s.name)}" data-f="name" aria-label="Step name">
+      <input type="number" min="1" max="240" value="${s.min}" data-f="min" aria-label="Minutes">
+      <select data-f="kind" aria-label="Type of step">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === s.kind ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
+      <span class="row acts" style="gap:4px"><button class="icon" data-mv="-1" aria-label="Move up">↑</button><button class="icon" data-mv="1" aria-label="Move down">↓</button><button class="icon" data-del aria-label="Delete">✕</button></span>
+      <input type="text" value="${esc(s.note || '')}" data-f="note" placeholder="Optional note shown during this step" style="grid-column:1/-1" aria-label="Note">
+    </li>`).join('')}</ol>
+    <button class="ghost" id="ed-reset" style="justify-self:start">Reset to the default routine</button></div>`;
+  $$('.editlist li', c).forEach(li => {
+    const i = +li.dataset.i;
+    $$('[data-f]', li).forEach(inp => inp.onchange = () => { const f = inp.dataset.f; steps[i][f] = f === 'min' ? Math.max(1, +inp.value || 1) : inp.value; if (f === 'kind') delete state.stepTools[steps[i].id]; save(); $('#ed-total').textContent = fmtMin(steps.reduce((a, s) => a + s.min, 0)); });
+    $$('[data-mv]', li).forEach(b => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return; const cur = curStep(); [steps[i], steps[j]] = [steps[j], steps[i]]; state.day.idx = Math.max(0, steps.indexOf(cur)); save(); render(); });
+    $('[data-del]', li).onclick = () => { if (!twoTap('del' + i, 'Tap ✕ again to delete')) return; const cur = curStep(); steps.splice(i, 1); state.day.idx = Math.max(0, steps.indexOf(cur)); save(); render(); };
+  });
+  $('#ed-add').onclick = () => { steps.push({ id: uid(), name: 'New step', min: 10, kind: 'plain', note: '' }); save(); render(); };
+  $('#ed-done').onclick = () => go('practice');
+  $('#ed-reset').onclick = () => { if (!twoTap('reset', 'Tap again to reset the routine')) return; state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s })); state.day.idx = 0; save(); render(); };
+}
+let tapKey = null, tapT = 0;
+function twoTap(k, msg) { if (tapKey === k && Date.now() - tapT < 3000) { tapKey = null; return true; } tapKey = k; tapT = Date.now(); toast(msg); return false; }
+
 /* ================= settings ================= */
-function vSettings(el) {
+function vSettings(c) {
   const s = state.settings;
-  el.innerHTML = `<div class="settings">
-    <div class="card"><h2>Tuning</h2>
-      <div class="row"><label for="st-a">Reference pitch A =</label><select id="st-a">${[438, 439, 440, 441, 442, 443, 444].map(v => `<option ${v === s.aRef ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="muted">Hz</span></div></div>
-    <div class="card"><h2>Microphone</h2>
-      <div class="row"><span class="grow">Cancel the drone from the microphone (experimental)</span><div class="seg-ctl" id="st-aec"><button data-v="0" class="${s.aec ? '' : 'on'}">Off</button><button data-v="1" class="${s.aec ? 'on' : ''}">On</button></div></div>
-      <p class="muted small">When the drone plays through the speaker, the microphone hears it too, which can confuse the tuner and trace. Headphones or earbuds for the drone give the cleanest result. This option uses the browser's echo cancellation to remove the drone instead; try it if you play the drone through the speaker.</p></div>
-    <div class="card"><h2>Day</h2>
-      <div class="row"><label for="st-day">A new practice day starts at</label><select id="st-day">${[0, 1, 2, 3, 4, 5, 6].map(v => `<option value="${v}" ${v === s.dayStart ? 'selected' : ''}>${String(v).padStart(2, '0')}:00</option>`).join('')}</select></div>
-      <p class="muted small">Late-night sessions before this time still count toward the previous day. If you leave the app for more than 5 minutes, the step clock pauses at the moment you left.</p>
-      <div class="row"><button id="st-restart">Restart today from step 1</button></div></div>
-    <div class="card"><h2>Recent days</h2>${state.history.length ? `<ol class="steps">${state.history.slice(0, 10).map(h => { const used = h.steps.reduce((a, x) => a + x.el, 0), plan = h.steps.reduce((a, x) => a + x.min, 0); return `<li style="cursor:default;grid-template-columns:minmax(0,1fr) auto"><span>${esc(new Date(h.date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${h.steps.filter(x => x.done).length}/${h.steps.length} steps</span><span class="t">${fmt(used)} / ${fmtMin(plan)}</span></li>`; }).join('')}</ol>` : '<p class="muted">Finished days appear here.</p>'}</div>
-    <div class="card"><h2>Backup</h2><p class="muted small">Everything is stored on this device only. Copy the backup text somewhere safe, or paste one here to restore it.</p>
-      <div class="row"><button id="st-copy">Copy backup</button><button id="st-dl">Download backup file</button><label class="row" style="gap:6px"><button id="st-pick" type="button">Restore from file</button><input type="file" id="st-file" accept=".json,application/json" hidden></label></div>
-      <textarea id="st-text" placeholder="Paste backup text here to restore"></textarea><div class="row"><button id="st-restore">Restore pasted backup</button></div></div>
-    <div class="card"><h2>Install on your tablet</h2><p class="muted small">In Chrome, open the menu (⋮) and choose <b>Add to home screen</b> or <b>Install app</b>. It then opens full screen and works offline.</p></div>
-  </div>`;
+  const seg = (id, opts, val) => `<div class="seg-ctl" id="${id}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(v) === String(val) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  c.innerHTML = `<div style="max-width:760px;width:100%;margin:0 auto;display:grid;gap:14px">
+    <div class="panel"><div class="row"><span class="grow">Appearance</span>${seg('st-theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match device']], s.theme)}</div></div>
+    <div class="panel"><div class="row"><span class="grow">Key of the week</span><select id="st-kow">${MAJ_KEYS.map(k => `<option value="${k}" ${k === s.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select></div></div>
+    <div class="panel"><div class="row"><span class="grow">Reference pitch A</span><select id="st-a">${[438, 439, 440, 441, 442, 443, 444].map(v => `<option ${v === s.aRef ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="muted">Hz</span></div></div>
+    <details class="panel"><summary style="cursor:pointer;min-height:32px">More settings</summary><div style="display:grid;gap:16px;margin-top:12px">
+      <div class="row"><span class="grow">A new practice day starts at</span><select id="st-day">${[0, 1, 2, 3, 4, 5, 6].map(v => `<option value="${v}" ${v === s.dayStart ? 'selected' : ''}>${String(v).padStart(2, '0')}:00</option>`).join('')}</select></div>
+      <div><div class="row"><span class="grow">Cancel the drone from the microphone (experimental)</span>${seg('st-aec', [[0, 'Off'], [1, 'On']], s.aec ? 1 : 0)}</div>
+        <p class="muted small" style="margin:6px 0 0">If the drone plays through the speaker, the microphone hears it too. Earbuds work best; this uses the browser’s echo cancellation instead.</p></div>
+      <div class="row"><button id="st-restart">Restart today from the tune-up</button></div>
+      <div><b>Backup</b><p class="muted small" style="margin:4px 0 8px">Everything is stored on this device only.</p>
+        <div class="row"><button id="st-copy">Copy backup</button><button id="st-dl">Download backup</button><button id="st-pick">Restore from file</button><input type="file" id="st-file" accept=".json,application/json" hidden></div>
+        <textarea id="st-text" placeholder="Or paste backup text here" style="margin-top:8px"></textarea><button id="st-restore" style="margin-top:8px">Restore pasted backup</button></div>
+      <div><b>Recent days</b>${state.history.length ? `<ol class="mlist">${state.history.slice(0, 10).map(h => `<li style="grid-template-columns:minmax(0,1fr) auto;cursor:default"><span>${esc(new Date(h.date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${h.steps.filter(x => x.done).length}/${h.steps.length} sections</span><span class="t">${fmt(h.steps.reduce((a, x) => a + x.el, 0))}</span></li>`).join('')}</ol>` : '<p class="muted small">Finished days appear here.</p>'}</div>
+    </div></details></div>`;
+  const segOn = (id, fn) => { $('#' + id).onclick = e => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); save(); render(); } }; };
+  segOn('st-theme', v => { s.theme = v; applyTheme(); });
+  segOn('st-aec', v => { s.aec = v === '1'; A.Mic.restart(s.aec).catch(() => {}); });
+  $('#st-kow').onchange = e => { s.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; save(); };
   $('#st-a').onchange = e => { s.aRef = +e.target.value; A.setARef(s.aRef); save(); };
-  $('#st-aec').onclick = e => { const b = e.target.closest('button'); if (!b) return; s.aec = b.dataset.v === '1'; save(); A.Mic.restart(s.aec).catch(() => {}); vSettings(el); };
   $('#st-day').onchange = e => { s.dayStart = +e.target.value; save(); };
-  $('#st-restart').onclick = () => { if (!confirmInline('restart', 'Tap again to restart today')) return; state.day = null; ensureDay(); go('routine'); };
+  $('#st-restart').onclick = () => { if (!twoTap('restart', 'Tap again to restart today')) return; pauseTimer(); stopStepAudio(); state.day = null; ensureDay(); go('practice'); };
   const dump = () => JSON.stringify(state);
   $('#st-copy').onclick = async () => { try { await navigator.clipboard.writeText(dump()); toast('Backup copied'); } catch (e) { $('#st-text').value = dump(); toast('Copy the text from the box'); } };
   $('#st-dl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([dump()], { type: 'application/json' })); a.download = 'practice-room-backup-' + dayKey() + '.json'; a.click(); };
@@ -701,7 +913,7 @@ function vSettings(el) {
 
 /* ================= boot ================= */
 ensureDay(); checkAway();
-go(location.hash.slice(1) || 'routine');
+go(location.hash.slice(1) || 'practice');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__app = { state, go, render };
 }
