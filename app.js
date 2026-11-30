@@ -18,6 +18,8 @@ const I = {
   stop: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
   eye: '<svg class="i" viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   eyeoff: '<svg class="i" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A9.9 9.9 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3.2 3.7M6.2 7.6C3.6 9.4 2 12 2 12s4 7 10 7a9.7 9.7 0 0 0 4.3-1"/></svg>',
+  full: '<svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  unfull: '<svg class="i" viewBox="0 0 24 24"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>',
   expand: '<svg class="i" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
   tuner: '<svg class="i" viewBox="0 0 24 24"><path d="M4 16a8 8 0 0 1 16 0"/><path d="M12 16l4-6"/></svg>',
   drone: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12c2-5 4-5 6 0s4 5 6 0 4-5 6 0"/></svg>',
@@ -87,7 +89,7 @@ function migrate(o) {
   }));
   return s;
 }
-state.settings = Object.assign({ aRef: 440, dayStart: 4, keyOfWeek: 'D', timbre: 'cello', droneVol: 0.6, droneMode: 'root5', droneHigh: false, traceTuning: 'just', aec: false, theme: 'dark' }, state.settings);
+state.settings = Object.assign({ aRef: 440, dayStart: 4, keyOfWeek: 'D', timbre: 'cello', droneVol: 0.6, droneMode: 'root5', droneHigh: false, traceTuning: 'just', aec: false, theme: 'dark', autoFull: true }, state.settings);
 state.metro = Object.assign({ beats: 4, sub: 1, accent: true, sound: true }, state.metro || {});
 state.play = Object.assign({ tempo: {}, target: {}, guide: false, last: null }, state.play || {});
 state.metro.ramp = Object.assign({ on: false, to: 160, step: 2, every: 4 }, state.metro.ramp && state.metro.ramp.step === 2 ? state.metro.ramp : {});
@@ -233,6 +235,28 @@ function render() {
   } else ({ tuner: vTunerTool, drone: vDroneTool, metro: vMetroTool, trace: vTraceTool, scales: vScalesTool, settings: vSettings, edit: vEdit })[route](c);
 }
 
+/* ================= full screen (hides the browser's toolbar) ================= */
+const standalone = () => matchMedia('(display-mode: standalone)').matches;
+const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
+const isFull = () => !!fsEl();
+const canFull = () => isFull() || !standalone() && !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+function enterFull() {
+  const d = document.documentElement, f = d.requestFullscreen || d.webkitRequestFullscreen;
+  if (!f) return;
+  try { const r = f.call(d, { navigationUI: 'hide' }); if (r && r.catch) r.catch(() => {}); } catch (e) {}
+}
+function toggleFull() {
+  if (isFull()) { const f = document.exitFullscreen || document.webkitExitFullscreen; if (f) { const r = f.call(document); if (r && r.catch) r.catch(() => {}); } }
+  else enterFull();
+}
+['fullscreenchange', 'webkitfullscreenchange'].forEach(e => document.addEventListener(e, () => renderTop()));
+// optionally go full screen on the first tap after the app opens (browsers only allow it in response to a tap)
+let autoFullDone = false;
+document.addEventListener('click', e => {   // click, not pointerdown: a touch only counts as a user gesture once the finger lifts
+  if (autoFullDone) return; autoFullDone = true;
+  if (state.settings.autoFull && canFull() && !isFull() && !(e.target.closest && e.target.closest('#tb-fs'))) enterFull();
+}, true);
+
 /* ================= top bar ================= */
 function renderTop() {
   const t = $('#top');
@@ -246,10 +270,12 @@ function renderTop() {
   t.innerHTML = `<button class="icon ghost" id="tb-menu" aria-label="Menu">${I.menu}</button>
     ${practiceMain ? '' : `<button class="ghost" id="tb-back" style="padding:0 10px 0 4px;display:flex;align-items:center">${I.back}Practice</button>`}
     <div class="title">${title}</div>
+    ${canFull() ? `<button class="icon ghost" id="tb-fs" aria-label="${isFull() ? 'Exit full screen' : 'Full screen'}">${isFull() ? I.unfull : I.full}</button>` : ''}
     ${inRoutine ? `<button class="tm ok" id="tb-tm" aria-label="Pause or resume the timer"><span id="tb-tmv">0:00</span><small id="tb-tgt"></small><span id="tb-ic"></span></button>
     <button class="next" id="tb-next">Next ›</button>` : ''}
     ${inRoutine ? '<div class="prog"><i id="tb-prog"></i></div>' : ''}`;
   $('#tb-menu').onclick = openMenu;
+  const fs = $('#tb-fs'); if (fs) fs.onclick = toggleFull;
   const b = $('#tb-back'); if (b) b.onclick = () => go('practice');
   const tm = $('#tb-tm'); if (tm) tm.onclick = () => { state.day.running ? pauseTimer() : startTimer(); tickTop(); };
   const nx = $('#tb-next'); if (nx) nx.onclick = openNextSheet;
@@ -1193,6 +1219,7 @@ function vSettings(c) {
     <div class="panel"><div class="row"><span class="grow">Appearance</span>${seg('st-theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match device']], s.theme)}</div></div>
     <div class="panel"><div class="row"><span class="grow">Key of the week</span><select id="st-kow">${MAJ_KEYS.map(k => `<option value="${k}" ${k === s.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select></div></div>
     <div class="panel"><div class="row"><span class="grow">Reference pitch A</span><select id="st-a">${[438, 439, 440, 441, 442, 443, 444].map(v => `<option ${v === s.aRef ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="muted">Hz</span></div></div>
+    <div class="panel"><div class="row"><span class="grow">Full screen on first tap<div class="muted small">Hides the browser toolbar when you start. The corners button in the top bar switches it on and off any time.</div></span>${seg('st-full', [['1', 'On'], ['0', 'Off']], s.autoFull ? '1' : '0')}</div></div>
     <details class="panel"><summary style="cursor:pointer;min-height:32px">More settings</summary><div style="display:grid;gap:16px;margin-top:12px">
       <div class="row"><span class="grow">A new practice day starts at</span><select id="st-day">${[0, 1, 2, 3, 4, 5, 6].map(v => `<option value="${v}" ${v === s.dayStart ? 'selected' : ''}>${String(v).padStart(2, '0')}:00</option>`).join('')}</select></div>
       <div><div class="row"><span class="grow">Cancel the drone from the microphone (experimental)</span>${seg('st-aec', [[0, 'Off'], [1, 'On']], s.aec ? 1 : 0)}</div>
@@ -1206,6 +1233,7 @@ function vSettings(c) {
     </div></details></div>`;
   const segOn = (id, fn) => { $('#' + id).onclick = e => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); save(); render(); } }; };
   segOn('st-theme', v => { s.theme = v; applyTheme(); });
+  segOn('st-full', v => { s.autoFull = v === '1'; });
   segOn('st-aec', v => { s.aec = v === '1'; A.Mic.restart(s.aec).catch(() => {}); });
   $('#st-kow').onchange = e => { s.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; save(); };
   $('#st-a').onchange = e => { s.aRef = +e.target.value; A.setARef(s.aRef); save(); };
