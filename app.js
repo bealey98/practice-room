@@ -784,7 +784,36 @@ function nearest(p, info, just) {
   }
   return best;
 }
-const devColor = d => { const a = Math.abs(d); return a <= 10 ? 'good' : a <= 25 ? 'warn' : 'bad'; };
+// categories (for counting): in tune up to 12¢, a little off up to 25¢, out beyond
+const devColor = d => { const a = Math.abs(d); return a < 12.5 ? 'good' : a < 25 ? 'warn' : 'bad'; };
+// continuous colour for drawing: solid green to 5¢, fading to yellow at 20¢, to red at 30¢.
+// Mixed in OKLab so the in-between shades stay bright rather than muddy.
+const rgbOf = c => (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
+const toLin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const toSrgb = v => { v = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055; return Math.round(clamp(v, 0, 1) * 255); };
+function oklab([r, g, b]) {
+  [r, g, b] = [r, g, b].map(toLin);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), q = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * q, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * q, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * q];
+}
+function fromOklab([L, a, b]) {
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, q = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * q, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * q, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * q].map(toSrgb);
+}
+let gradCache = null;
+function devShade(d, col) {
+  if (!gradCache || gradCache.key !== col.good + col.warn + col.bad) {
+    const G = oklab(rgbOf(col.good)), Y = oklab(rgbOf(col.warn)), R = oklab(rgbOf(col.bad));
+    const mix = (A, B, t) => A.map((v, i) => v + (B[i] - v) * t);
+    const table = [];
+    for (let c = 0; c <= 60; c++) {   // half-cent steps up to 30¢
+      const x = c / 2, lab = x <= 5 ? G : x <= 20 ? mix(G, Y, (x - 5) / 15) : mix(Y, R, Math.min(1, (x - 20) / 10));
+      const [r, g, b] = fromOklab(lab); table.push(`rgb(${r},${g},${b})`);
+    }
+    gradCache = { key: col.good + col.warn + col.bad, table };
+  }
+  return gradCache.table[Math.min(60, Math.round(Math.abs(d) * 2))];
+}
 function colors() {
   const probe = document.createElement('span'); document.body.appendChild(probe);
   const out = {};
@@ -920,7 +949,7 @@ function mountTrace(el, o) {
       for (const d of data) {
         if (d.t < tStart - 0.1 || d.t > tEnd || d.midi == null) { pp = null; continue; }
         const n = nearest(d.midi, info, J), p = [x(d.t), y(d.midi), d.t];
-        if (pp && d.t - pp[2] < 0.06) { g.strokeStyle = n ? col[devColor(n.dev)] : col.mute; g.beginPath(); g.moveTo(pp[0], pp[1]); g.lineTo(p[0], p[1]); g.stroke(); }
+        if (pp && d.t - pp[2] < 0.06) { g.strokeStyle = n ? devShade(n.dev, col) : col.mute; g.beginPath(); g.moveTo(pp[0], pp[1]); g.lineTo(p[0], p[1]); g.stroke(); }
         pp = p;
       }
       if (review) { g.strokeStyle = col.ink; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x(review.cursor), 0); g.lineTo(x(review.cursor), H); g.stroke(); }
@@ -929,7 +958,7 @@ function mountTrace(el, o) {
       let cur = null;
       if (review) { for (const d of data) { if (d.t > review.cursor) break; cur = d.midi != null ? d : (review.cursor - d.t < 0.15 ? cur : null); } }
       else { const l = data[data.length - 1]; cur = l && l.midi != null ? l : null; }
-      if (cur && !hide) { const n = nearest(cur.midi, info, J); hud.innerHTML = n ? `<b>${esc(info.name(((n.m % 12) + 12) % 12))}</b><span style="color:${col[devColor(n.dev)]}">${n.dev >= 0 ? '+' : '−'}${Math.abs(n.dev).toFixed(0)}¢</span>` : ''; }
+      if (cur && !hide) { const n = nearest(cur.midi, info, J); hud.innerHTML = n ? `<b>${esc(info.name(((n.m % 12) + 12) % 12))}</b><span style="color:${devShade(n.dev, col)}">${n.dev >= 0 ? '+' : '−'}${Math.abs(n.dev).toFixed(0)}¢</span>` : ''; }
       else hud.innerHTML = '';
     }
   };
@@ -1003,7 +1032,7 @@ function mountScalesStep(el, ctx, st) {
     cancelAnimationFrame(run.raf);
     if (metroOwner === st.id) A.Metro.stop();
     const p = $('#p-metro'); if (p && p._redraw) p._redraw();
-    if (!keepMarks) run.els.forEach(e => e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none'));
+    if (!keepMarks) run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none'); e.style.color = ''; });
     run = null;
   };
   cleanup.push(() => stopRun(true));
@@ -1063,7 +1092,8 @@ function mountScalesStep(el, ctx, st) {
     const els = $$('#sc-score .abcjs-note', el);
     const L = ctx.lanes(), info = laneInfo(L.tonic, L.mode), J = state.settings.traceTuning === 'just';
     run = { els: els.length === D.notes.length ? els : [], marks: [], raf: 0, cur: -1 };
-    run.els.forEach(e => e.classList.remove('pa-good', 'pa-warn', 'pa-bad', 'pa-none'));
+    run.els.forEach(e => { e.classList.remove('pa-good', 'pa-warn', 'pa-bad', 'pa-none'); e.style.color = ''; });
+    const pcol = colors();
     setGo(true);
     const res = $('#pa-res', el), endT = times[times.length - 1] + durs[durs.length - 1];
     const loop = () => {
@@ -1083,7 +1113,7 @@ function mountScalesStep(el, ctx, st) {
         let k = 'none', dev = null;
         if (A.Mic.running && got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[i].midi, info, J)) * 100; k = Math.abs(dev) > 50 ? 'bad' : devColor(dev); }
         run.marks.push({ k, dev });
-        if (run.els[i]) { run.els[i].classList.remove('pa-cur'); run.els[i].classList.add('pa-' + k); }
+        if (run.els[i]) { run.els[i].classList.remove('pa-cur'); run.els[i].classList.add('pa-' + k); if (dev != null) run.els[i].style.color = devShade(Math.abs(dev) > 50 ? 99 : dev, pcol); }
       }
       if (run.marks.length === times.length && now > endT + lag + 0.1) {
         const n = run.marks.length, cnt = k => run.marks.filter(x => x.k === k).length, heard = n - cnt('none');
@@ -1252,5 +1282,5 @@ function vSettings(c) {
 ensureDay(); checkAway();
 go(location.hash.slice(1) || 'practice');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__app = { state, go, render, live };
+window.__app = { state, go, render, live, devShade, colors };
 }
