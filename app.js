@@ -38,6 +38,7 @@ const KINDS = {
   study:   { label: 'Étude / study', tools: { metro: false, drone: false, trace: false } },
   drone:   { label: 'Drone work', tools: { drone: true, trace: false, metro: false } },
   pieces:  { label: 'Pieces', tools: { trace: true, metro: false, drone: false } },
+  sight:   { label: 'Sight-reading', tools: { metro: false } },
   plain:   { label: 'Timer only', tools: { metro: false, drone: false, trace: false } }
 };
 const TOOL_NAMES = { metro: 'Metronome', drone: 'Drone', trace: 'Trace' };
@@ -48,7 +49,7 @@ const DEFAULT_STEPS = [
   { name: 'Scales and arpeggios', min: 45, kind: 'scales' },
   { name: 'Étude', min: 15, kind: 'study' },
   { name: 'Ševčík', min: 10, kind: 'drone' },
-  { name: 'Sight-reading', min: 15, kind: 'basic' },
+  { name: 'Sight-reading', min: 15, kind: 'sight' },
   { name: 'Pieces', min: 30, kind: 'pieces' }
 ];
 const DEFAULT_SCALE_LIST = [
@@ -92,6 +93,8 @@ state.metro = Object.assign({ beats: 4, sub: 1, accent: true }, state.metro || {
 state.metro.ramp = Object.assign({ on: false, to: 160, step: 2, every: 4 }, state.metro.ramp && state.metro.ramp.step === 2 ? state.metro.ramp : {});
 if (!state.steps) state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s }));
 state.steps.forEach(s => { if (!KINDS[s.kind]) s.kind = 'plain'; });
+if (!state.sightV) { state.steps.forEach(s => { if (s.kind === 'basic' && /sight/i.test(s.name)) s.kind = 'sight'; }); state.sightV = 1; }
+state.sight = Object.assign({ grade: 3, idx: { 3: 0, 4: 0 }, played: {} }, state.sight);
 state.fing = Object.assign({ prefs: {}, ov: {} }, state.fing);
 state.history = state.history || [];
 state.tempo = state.tempo || {};
@@ -315,17 +318,19 @@ function vPractice(c) {
   if (st.kind === 'tone') main += '<div class="panel tone" id="m-tone"></div>';
   if (st.kind === 'scales') main += '<div class="panel" id="m-scales"></div>';
   if (st.kind === 'pieces') main += '<div class="panel" id="m-pieces"></div>';
-  const hasMain = ['tone', 'scales', 'pieces'].includes(st.kind);
+  if (st.kind === 'sight') main += '<div class="panel" id="m-sight"></div>';
+  const hasMain = ['tone', 'scales', 'pieces', 'sight'].includes(st.kind);
   if (!hasMain && !on.length) main += `<div class="hero"><div><div class="big tm ok" id="hero-tm">0:00</div><p class="muted">of ${fmtMin(st.min)}</p></div></div>`;
   const order = ['metro', 'drone', 'trace'].filter(t => on.includes(t));
   main += `<div class="grid" id="tools-grid">${order.map(t => `<div class="panel" id="p-${t}" style="${t === 'trace' ? 'grid-column:1/-1' : ''}"></div>`).join('')}</div>`;
   c.innerHTML = main;
   if (!hasMain && order.length === 1 && order[0] !== 'trace') { $('#tools-grid').style.cssText = 'max-width:560px;width:100%;margin:0 auto'; }
   if (!hasMain && on.length) c.style.justifyContent = 'center';
-  if (st.kind === 'tone') mountTone($('#m-tone'));
+  if (st.kind === 'tone') mountTone($('#m-tone'), st);
+  if (st.kind === 'sight') mountSight($('#m-sight'), st);
   if (st.kind === 'scales') mountScalesStep($('#m-scales'), ctx);
   if (st.kind === 'pieces') mountPieces($('#m-pieces'));
-  if (on.includes('metro')) mountMetro($('#p-metro'), { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || 80 });
+  if (on.includes('metro')) mountMetro($('#p-metro'), { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
   if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
   if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: st.kind !== 'scales' && st.kind !== 'vibrato' });
   // tool switches along the bottom
@@ -359,40 +364,167 @@ function practiceContext(st) {
   };
 }
 
-/* ================= tone shape ================= */
-function mountTone(el) {
-  let day = weekday();
+/* ================= tone shape (+ live loudness feedback) ================= */
+function targetAt(pts, x) {
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    if (x >= x0 && x <= x1) return x1 === x0 ? y1 : y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+  }
+  return pts[pts.length - 1][1];
+}
+function mountTone(el, st) {
+  const s = state.settings;
+  s.toneBeats = s.toneBeats || 8;
+  let day = weekday(), raf = 0;
+  // live state
+  let lvl = null, peak = -30, bow = null, prev = null, score = null, quietSince = 0, calib = null, lastN = -1;
+  const W = 600, H = 170, mid = H / 2, amp = mid - 12, X = x => 20 + x * (W - 40);
+  const bpm = () => state.tempo[st.id] || 60;
+  const bowDur = () => s.toneBeats * 60 / bpm();
   const draw = () => {
-    const t = TONE[day];
-    const W = 600, H = 170, mid = H / 2;
-    const X = x => 20 + x * (W - 40), amp = mid - 12;
+    const t = TONE[day], live = !!s.toneLive;
     const curve = sign => {   // smooth envelope through the shape's points; vertical steps stay crisp
-      const P = t.pts.map(([x, y]) => [X(x), mid + sign * y * amp]);
+      const P = (sign > 0 ? t.pts.slice().reverse() : t.pts).map(([x, y]) => [X(x), mid + sign * y * amp]);
       let d = '';
       for (let i = 0; i < P.length - 1; i++) {
         const p0 = P[i - 1] || P[i], p1 = P[i], p2 = P[i + 1], p3 = P[i + 2] || P[i + 1];
         if (Math.abs(p2[0] - p1[0]) < 0.5) { d += ` L${p2[0].toFixed(1)},${p2[1].toFixed(1)}`; continue; }
-        const k = (a, b) => (Math.abs(b[0] - a[0]) < 0.5 ? [0, 0] : [(b[0] - a[0]) / 6, (b[1] - a[1]) / 6]);
         const vert = (a, b) => Math.abs(a[0] - b[0]) < 0.5 && a !== b;
+        const k = (a, b) => [(b[0] - a[0]) / 6, (b[1] - a[1]) / 6];
         const t1 = vert(p0, p1) ? [0, 0] : k(p0, p2), t2 = vert(p2, p3) ? [0, 0] : k(p1, p3);
         d += ` C${(p1[0] + t1[0]).toFixed(1)},${(p1[1] + t1[1]).toFixed(1)} ${(p2[0] - t2[0]).toFixed(1)},${(p2[1] - t2[1]).toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
       }
-      return { start: P[0], d };
+      return `${P[0][0].toFixed(1)},${P[0][1].toFixed(1)}${d}`;
     };
-    const up = curve(-1), dn = curve(1);
-    const rev = t.pts.slice().reverse().map(([x, y]) => [x, y]);
-    const dnRev = (() => { const save = t.pts; t.pts = rev; const r = curve(1); t.pts = save; return r; })();
-    const d = `M${up.start[0].toFixed(1)},${up.start[1].toFixed(1)}${up.d} L${dnRev.start[0].toFixed(1)},${dnRev.start[1].toFixed(1)}${dnRev.d} Z`;
-    void dn;
+    const d = `M${curve(-1)} L${curve(1)} Z`;
     el.innerHTML = `<div class="row"><div class="grow"><div class="muted small">${day === weekday() ? 'Today’s shape' : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day] + '’s shape'}</div><h2>${t.name}</h2></div>
+      <button class="sw ${live ? 'on' : ''}" id="tn-live"><span class="k"></span>Live</button>
       <button class="icon" id="tn-prev" aria-label="Previous shape">‹</button><button class="icon" id="tn-next" aria-label="Next shape">›</button></div>
-      <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Dynamic shape ${esc(t.shape)}"><line x1="20" x2="${W - 20}" y1="${mid}" y2="${mid}" stroke="var(--line)" stroke-width="2"/>
-        <path d="${d}" fill="var(--acc)" opacity=".85"/><text x="20" y="${H - 3}" fill="var(--mute)" font-size="9">frog</text><text x="${W - 20}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="end">tip</text></svg>
-      <div style="font-size:20px;font-weight:600;letter-spacing:.02em">${esc(t.shape)}</div><p class="muted" style="margin:6px 0 0">${esc(t.how)} Both down-bow and up-bow, about a minute per string.</p>`;
-    $('#tn-prev', el).onclick = () => { day = (day + 6) % 7; draw(); };
-    $('#tn-next', el).onclick = () => { day = (day + 1) % 7; draw(); };
+      <div style="position:relative"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Dynamic shape ${esc(t.shape)}"><line x1="20" x2="${W - 20}" y1="${mid}" y2="${mid}" stroke="var(--line)" stroke-width="2"/>
+        <path d="${d}" fill="var(--acc)" opacity="${live ? .35 : .85}"/><g id="tn-g"></g><text x="20" y="${H - 3}" fill="var(--mute)" font-size="9">frog</text><text x="${W - 20}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="end">tip</text></svg>
+        <div class="blindmsg" id="tn-cal" hidden style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;background:color-mix(in srgb,var(--surf) 85%,transparent);border-radius:12px;font-size:20px"></div></div>
+      ${live ? `<div class="row" style="margin-top:6px"><span class="muted small">One bow =</span><div class="seg-ctl" id="tn-beats">${[4, 6, 8, 12].map(v => `<button data-v="${v}" class="${s.toneBeats === v ? 'on' : ''}">${v}</button>`).join('')}</div><span class="muted small">beats at ${bpm()} bpm (${bowDur().toFixed(1)} s)</span>
+        <span class="grow"></span><span id="tn-score" style="font-weight:600"></span><button class="ghost" id="tn-cal-b">${s.toneRange ? 'Reset range' : 'Set range'}</button></div>
+        <div id="tn-mic"></div>
+        <div class="muted small">${s.toneRange ? 'Range set from your softest and loudest notes.' : 'Volume range is automatic; tap Set range to fit it to your instrument and room.'} With the metronome on, each bow starts on the beat.</div>`
+      : `<div style="font-size:20px;font-weight:600;letter-spacing:.02em">${esc(t.shape)}</div><p class="muted" style="margin:6px 0 0">${esc(t.how)} Both down-bow and up-bow, about a minute per string.</p>`}`;
+    $('#tn-prev', el).onclick = () => { day = (day + 6) % 7; bow = prev = null; score = null; draw(); };
+    $('#tn-next', el).onclick = () => { day = (day + 1) % 7; bow = prev = null; score = null; draw(); };
+    $('#tn-live', el).onclick = () => { s.toneLive = !s.toneLive; save(); draw(); };
+    if (live) {
+      $('#tn-beats', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; s.toneBeats = +b.dataset.v; save(); bow = prev = null; draw(); };
+      $('#tn-cal-b', el).onclick = () => { calib = { phase: 'soft', until: performance.now() + 3500, vals: [], soft: null }; };
+      micGate($('#tn-mic', el), () => {});
+    }
   };
   draw();
+  const off = A.Mic.on(ev => {
+    if (!s.toneLive) return;
+    const db = 20 * Math.log10(ev.rms + 1e-9);
+    lvl = lvl == null ? db : lvl + (db - lvl) * 0.18;           // ~90 ms smoothing at 60 readings a second
+    const now = performance.now();
+    if (calib) {
+      if (lvl > -65) calib.vals.push(lvl);
+      if (now > calib.until) {
+        const v = calib.vals.sort((a, b) => a - b), med = v.length ? v[v.length >> 1] : null;
+        if (calib.phase === 'soft') { calib = { phase: 'loud', until: now + 3500, vals: [], soft: med }; }
+        else { const hiV = v.length ? v[Math.floor(v.length * .9)] : null; if (calib.soft != null && hiV != null && hiV - calib.soft > 6) { s.toneRange = { lo: calib.soft - 3, hi: hiV }; toast('Range set'); } else toast('Couldn’t hear a clear difference. Try again a little closer.'); calib = null; save(); draw(); }
+      }
+      return;
+    }
+    // map loudness to 0..1: calibrated range, or a 30 dB window under the recent peak
+    peak = Math.max(lvl, peak - 0.012);
+    const v = vOf(lvl);
+    const t = ev.t, dur = bowDur();
+    // bow timing: follow the metronome when it runs, otherwise start when sound starts
+    const metroHere = A.Metro.on && metroOwner === st.id;
+    if (metroHere) {
+      const lb = A.Metro.beatLog.filter(b => b.t <= t).pop();
+      if (lb && lb.n !== lastN && lb.n % s.toneBeats === 0) { lastN = lb.n; if (bow && bow.pts.length > 10) finish(); bow = { start: lb.t, pts: [] }; }
+    } else {
+      if (v < 0.04) { quietSince = quietSince || now; if (bow && now - quietSince > 800) { if (bow.pts.length > 10) finish(); bow = null; } }
+      else { quietSince = 0; if (!bow) bow = { start: t, pts: [] }; }
+      if (bow && t - bow.start >= dur) { finish(); bow = { start: bow.start + dur, pts: [] }; }
+    }
+    if (bow) { const x = (t - bow.start) / dur; if (x >= 0 && x <= 1) bow.pts.push({ x, db: lvl }); }
+  });
+  // loudness to 0..1: the calibrated range, or a 30 dB window under the loudest recent level (applied when drawn,
+  // so a bow drawn before the range settles is redrawn correctly)
+  function vOf(db) { const lo = s.toneRange ? s.toneRange.lo : peak - 30, hi = s.toneRange ? s.toneRange.hi : peak; return clamp((db - lo) / Math.max(6, hi - lo), 0, 1); }
+  function finish() {
+    if (!bow || bow.pts.length < 10) return;
+    const pts = TONE[day].pts;
+    // without a calibrated range, compare the shape only: stretch this bow between the target's quietest and loudest
+    let val = p => vOf(p.db);
+    if (!s.toneRange) {
+      const dbs = bow.pts.map(p => p.db), mn = Math.min(...dbs), mx = Math.max(...dbs);
+      const tmin = Math.min(...pts.map(p => p[1])), tmax = Math.max(...pts.map(p => p[1]));
+      val = p => mx - mn < 3 ? (tmin + tmax) / 2 : tmin + (p.db - mn) / (mx - mn) * (tmax - tmin);
+    }
+    const mad = bow.pts.reduce((a, p) => a + Math.abs(val(p) - targetAt(pts, p.x)), 0) / bow.pts.length;
+    score = Math.round(clamp(1 - mad * 2, 0, 1) * 100);
+    prev = bow;
+  }
+  const shape = (pts, cls) => {
+    if (pts.length < 2) return '';
+    const top = pts.map(p => `${X(p.x).toFixed(1)},${(mid - vOf(p.db) * amp).toFixed(1)}`), bot = pts.slice().reverse().map(p => `${X(p.x).toFixed(1)},${(mid + vOf(p.db) * amp).toFixed(1)}`);
+    return `<path d="M${top.join('L')}L${bot.join('L')}Z" ${cls}/>`;
+  };
+  const tick = () => {
+    raf = requestAnimationFrame(tick);
+    const g = $('#tn-g', el); if (!g || !s.toneLive) return;
+    const cal = $('#tn-cal', el);
+    if (cal) { cal.hidden = !calib; if (calib) cal.textContent = (calib.phase === 'soft' ? 'Play your softest steady note… ' : 'Now your loudest… ') + Math.max(0, Math.ceil((calib.until - performance.now()) / 1000)); }
+    let out = '';
+    if (prev) out += shape(prev.pts, 'fill="var(--ink)" opacity=".12"');
+    if (bow) {
+      out += shape(bow.pts, 'fill="var(--good)" opacity=".55" stroke="var(--good)" stroke-width="1.5"');
+      const last = bow.pts[bow.pts.length - 1];
+      if (last) out += `<line x1="${X(last.x).toFixed(1)}" x2="${X(last.x).toFixed(1)}" y1="6" y2="${H - 16}" stroke="var(--ink)" stroke-width="1.5" opacity=".6"/>`;
+    }
+    g.innerHTML = out;
+    const sc = $('#tn-score', el); if (sc) sc.textContent = score == null ? '' : 'Last bow: ' + score + '% match';
+  };
+  tick();
+  cleanup.push(() => { off(); cancelAnimationFrame(raf); });
+}
+
+/* ================= sight-reading ================= */
+function mountSight(el, st) {
+  const sg = state.sight;
+  let look = 0, lookT = 0, playing = false;
+  const draw = () => {
+    const g = sg.grade, list = window.SIGHT[g], i = clamp(sg.idx[g] || 0, 0, list.length - 1), ex = list[i];
+    el.innerHTML = `<div class="row"><div class="seg-ctl" id="sr-g">${[3, 4].map(v => `<button data-v="${v}" class="${v === g ? 'on' : ''}">Grade ${v}</button>`).join('')}</div>
+      <div class="seg-ctl" id="sr-i">${list.map((x, j) => `<button data-v="${j}" class="${j === i ? 'on' : ''}">${j + 1}${sg.played[g + '-' + j] ? ' ✓' : ''}</button>`).join('')}</div><span class="grow"></span>
+      <span class="muted small">${ex.tempo.beat === 'q.' ? '♩.' : '♩'} = ${ex.tempo.bpm}</span></div>
+      <h2 style="margin:10px 0 0">${esc(ex.title)}</h2>
+      <div class="score" id="sr-score"></div>
+      <div class="row"><button id="sr-look">${look ? 'Look: ' + look + ' s' : 'Start 30 s look'}</button><button id="sr-hear" ${playing ? 'disabled' : ''}>${playing ? 'Playing…' : 'Hear it'}</button><span class="grow"></span>
+      <button class="primary" id="sr-next">${i < list.length - 1 ? 'Next exercise ›' : 'Done ✓'}</button></div>
+      <p class="muted small" style="margin:6px 0 0">Use the 30 seconds to check the key, time signature and any shifts, try the hardest bar, then play it through without stopping. Listen afterwards, not before.</p>`;
+    const w = $('#sr-score', el).clientWidth || 700;
+    const v = ABCJS.renderAbc($('#sr-score', el), ex.abc, { responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.3 : 1.05, add_classes: true, foregroundColor: 'currentColor', wrap: { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: w > 900 ? 4 : 2 }, paddingtop: 6, paddingbottom: 6 })[0];
+    $('#sr-g', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; sg.grade = +b.dataset.v; save(); draw(); };
+    $('#sr-i', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; sg.idx[g] = +b.dataset.v; save(); draw(); };
+    $('#sr-next', el).onclick = () => { sg.played[g + '-' + i] = true; if (i < list.length - 1) sg.idx[g] = i + 1; else toast('All five done at grade ' + g); save(); draw(); };
+    $('#sr-look', el).onclick = () => {
+      clearInterval(lookT); look = 30; draw();
+      lookT = setInterval(() => { look--; const b = $('#sr-look', el); if (look <= 0) { clearInterval(lookT); look = 0; toast('Time’s up: play it through'); if (b) b.textContent = 'Start 30 s look'; } else if (b) b.textContent = 'Look: ' + look + ' s'; }, 1000);
+    };
+    $('#sr-hear', el).onclick = () => {
+      if (playing) return;
+      const tr = v.setUpAudio({}).tracks[0].filter(n => n.cmd === 'note');
+      const whole = ex.tempo.beat === 'q.' ? (8 / 3) * 60 / ex.tempo.bpm : 4 * 60 / ex.tempo.bpm;
+      const t0 = A.getCtx().currentTime + 0.15;
+      tr.forEach(n => A.playNote(n.pitch, t0 + n.start * whole, Math.max(0.12, n.duration * whole * 0.95), state.settings.timbre, 0.22));
+      const end = tr.reduce((a, n) => Math.max(a, n.start + n.duration), 0) * whole;
+      playing = true; draw();
+      setTimeout(() => { playing = false; const b = $('#sr-hear', el); if (b) { b.textContent = 'Hear it'; b.disabled = false; } }, (end + 0.5) * 1000);
+    };
+  };
+  draw();
+  cleanup.push(() => clearInterval(lookT));
 }
 
 /* ================= metronome panel ================= */

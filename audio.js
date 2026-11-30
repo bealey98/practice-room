@@ -185,7 +185,7 @@
     start(cfg) {
       const c = getCtx();
       Object.assign(this, cfg || {});
-      this.on = true; this._beat = 0; this._subi = 0; this._bar = 0; this.beatLog = [];
+      this.on = true; this._beat = 0; this._subi = 0; this._bar = 0; this.beatLog = []; this._count = 0;
       this._next = c.currentTime + 0.08;
       clearInterval(this._timer);
       this._timer = setInterval(() => this._schedule(), 25);
@@ -208,7 +208,7 @@
         const main = this._subi === 0;
         const kind = !main ? 0 : (this._beat === 0 && this.accent && this.beats > 1) ? 2 : 1;
         if (!this.muted) this._click(t, kind);
-        if (main) { this.beatLog.push({ t, beat: this._beat }); if (this.beatLog.length > 64) this.beatLog.shift(); }
+        if (main) { this.beatLog.push({ t, beat: this._beat, n: this._count++ }); if (this.beatLog.length > 64) this.beatLog.shift(); }
         if (main && this.onTick) {
           const info = { beat: this._beat, bar: this._bar, bpm: this.bpm };
           setTimeout(() => this.onTick && this.onTick(info), Math.max(0, (t - c.currentTime) * 1000));
