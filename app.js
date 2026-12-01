@@ -486,9 +486,9 @@ function mountTone(el, st) {
         ${figure}<g id="tn-g"></g></svg>
         <div class="blindmsg" id="tn-cal" hidden style="position:absolute;inset:0;display:grid;place-items:center;text-align:center;background:color-mix(in srgb,var(--surf) 85%,transparent);border-radius:12px;font-size:20px"></div></div>
       ${live ? `<div class="row" style="margin-top:6px">${L ? '' : `<span class="muted small">One bow =</span><div class="seg-ctl" id="tn-beats">${[4, 6, 8, 12].map(v => `<button data-v="${v}" class="${s.toneBeats === v ? 'on' : ''}">${v}</button>`).join('')}</div><span class="muted small">beats at ${bpm()} bpm (${bowDur().toFixed(1)} s)</span>`}
-        <span class="grow"></span><span id="tn-score" style="font-weight:600"></span><button class="ghost" id="tn-cal-b">${s.toneRange ? 'Reset range' : 'Set range'}</button></div>
+        <span class="grow"></span><span id="tn-score" style="font-weight:600"></span><button class="ghost" id="tn-cal-b">${s.toneRange ? 'Clear range' : 'Set range'}</button></div>
         <div id="tn-mic"></div>
-        <div class="muted small">${s.toneRange ? 'Range set from your softest and loudest notes.' : 'Volume range is automatic; tap Set range to fit it to your instrument and room.'} ${L ? 'Each bow is measured from when the sound starts until it stops.' : 'Leave a short break between bows so the end of one isn’t counted in the next. With the metronome on, each bow starts on the beat and is followed by one beat’s rest.'}</div>`
+        <div class="muted small">${s.toneRange ? 'Scale fixed from your softest and loudest notes.' : s.toneAuto != null ? 'The scale is set by your loudest recent playing and stays put during each bow. For a completely fixed scale, tap Set range.' : 'The first bow sets the scale; after that it stays put during each bow. For a fixed scale, tap Set range.'} ${L ? 'Each bow is measured from when the sound starts until it stops.' : 'Leave a short break between bows so the end of one isn’t counted in the next. With the metronome on, each bow starts on the beat and is followed by one beat’s rest.'}</div>`
       : L ? '' : `<div style="font-size:20px;font-weight:600;letter-spacing:.02em">${esc(t.shape)}</div><p class="muted" style="margin:6px 0 0">${esc(t.how)} Both down-bow and up-bow, about a minute per string, then switch to Long bows.</p>`}`;
     $('#tn-mode', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; dy.toneMode = b.dataset.v; save(); reset(); draw(); };
     if (!L) {
@@ -498,7 +498,7 @@ function mountTone(el, st) {
     $('#tn-live', el).onclick = () => { s.toneLive = !s.toneLive; save(); reset(); draw(); };
     if (live) {
       const tb = $('#tn-beats', el); if (tb) tb.onclick = e => { const b = e.target.closest('button'); if (!b) return; s.toneBeats = +b.dataset.v; save(); reset(); draw(); };
-      $('#tn-cal-b', el).onclick = () => { calib = { phase: 'soft', until: performance.now() + 3500, vals: [], soft: null }; };
+      $('#tn-cal-b', el).onclick = () => { if (s.toneRange) { s.toneRange = null; save(); draw(); return; } calib = { phase: 'soft', until: performance.now() + 3500, vals: [], soft: null }; };
       micGate($('#tn-mic', el), () => {});
     }
   };
@@ -541,7 +541,7 @@ function mountTone(el, st) {
       if (!sounding) { quietSince = quietSince || now; if (bow && now - quietSince > 300) { finishLong(); bow = null; rest = { since: now, quiet: true }; } }
       else {
         quietSince = 0;
-        if (!bow && (!rest || now - rest.since > 600)) { bow = { start: t, pts: [] }; rest = null; }
+        if (!bow && (!rest || now - rest.since > 600)) { bow = { start: t, pts: [], range: rangeNow() }; rest = null; }
         if (bow && lastT != null) addTime(Math.min(0.1, Math.max(0, t - lastT)));
       }
       if (bow) { const x = (t - bow.start) / dur; if (x <= 1) bow.pts.push({ x, db: lvl }); else { finishLong(); bow = null; rest = { since: now, quiet: false }; } }
@@ -553,7 +553,7 @@ function mountTone(el, st) {
       const lb = A.Metro.beatLog.filter(b => b.t <= t).pop(), cyc = s.toneBeats + 1;
       if (lb && lb.n !== lastN) {
         lastN = lb.n;
-        if (lb.n % cyc === 0) { if (bow && bow.pts.length > 10) finish(); bow = { start: lb.t, pts: [] }; rest = null; }
+        if (lb.n % cyc === 0) { if (bow && bow.pts.length > 10) finish(); bow = { start: lb.t, pts: [], range: rangeNow() }; rest = null; }
         else if (lb.n % cyc === s.toneBeats) { if (bow) finish(); bow = null; rest = { since: now, beat: true }; }
       }
     } else {
@@ -565,7 +565,7 @@ function mountTone(el, st) {
       } else {
         quietSince = 0;
         // after a bow, wait for a break in the sound (or 2 s of continuous sound) so its tail isn't counted in the next one
-        if (!bow && (!rest || lastQuiet >= rest.since - 1000 || now - rest.since > 2000)) { bow = { start: t, pts: [] }; rest = null; }
+        if (!bow && (!rest || lastQuiet >= rest.since - 1000 || now - rest.since > 2000)) { bow = { start: t, pts: [], range: rangeNow() }; rest = null; }
       }
       if (bow && t - bow.start >= dur) { finish(); bow = null; rest = { since: now }; }
     }
@@ -573,12 +573,28 @@ function mountTone(el, st) {
   });
   // loudness to 0..1: the calibrated range, or a 30 dB window under the loudest recent level (applied when drawn,
   // so a bow drawn before the range settles is redrawn correctly)
-  function vOf(db) { const lo = s.toneRange ? s.toneRange.lo : peak - 30, hi = s.toneRange ? s.toneRange.hi : peak; return clamp((db - lo) / Math.max(6, hi - lo), 0, 1); }
+  // The loudness scale. Set range gives a fixed one. Otherwise the app remembers your loudest playing from earlier bows
+  // (kept between sessions) and uses a 30 dB window under it. Each bow keeps the scale it started with, so a
+  // crescendo doesn't make the picture shrink as it goes; if you play louder than before, the bow just reaches the top
+  // and the scale widens for the next bow. Only the very first bow, with nothing learned yet, follows the live peak.
+  function rangeNow() {
+    if (s.toneRange) return { lo: s.toneRange.lo, hi: s.toneRange.hi };
+    if (s.toneAuto) return { lo: s.toneAuto - 30, hi: s.toneAuto };
+    return null;
+  }
+  function vOf(db, r) { r = r || rangeNow() || { lo: peak - 30, hi: peak }; return clamp((db - r.lo) / Math.max(6, r.hi - r.lo), 0, 1); }
+  function learn(b) {   // after each bow: widen at once if you played louder, otherwise ease down slowly (0.5 dB a bow)
+    if (s.toneRange || !b || b.pts.length < 20) return;
+    const d = b.pts.map(p => p.db).sort((x, y) => x - y), p95 = d[Math.floor(d.length * 0.95)];
+    if (p95 < -70) return;
+    s.toneAuto = s.toneAuto == null ? p95 : p95 > s.toneAuto ? p95 : Math.max(p95, s.toneAuto - 0.5);
+    save();
+  }
   function finish() {
     if (!bow || bow.pts.length < 10) return;
     const pts = TONE[day].pts;
     // without a calibrated range, compare the shape only: stretch this bow between the target's quietest and loudest
-    let val = p => vOf(p.db);
+    let val = p => vOf(p.db, bow.range);
     if (!s.toneRange) {
       const dbs = bow.pts.map(p => p.db).sort((a, b) => a - b), mn = dbs[Math.floor(dbs.length * 0.03)], mx = dbs[Math.floor(dbs.length * 0.97)];
       const tmin = Math.min(...pts.map(p => p[1])), tmax = Math.max(...pts.map(p => p[1]));
@@ -586,7 +602,7 @@ function mountTone(el, st) {
     }
     const mad = bow.pts.reduce((a, p) => a + Math.abs(val(p) - targetAt(pts, p.x)), 0) / bow.pts.length;
     score = Math.round(clamp(1 - mad * 2, 0, 1) * 100) + '% match';
-    prev = bow;
+    prev = bow; learn(bow);
   }
   // long bow: how long it lasted, and how steady the loudness stayed away from the start and finish
   function finishLong() {
@@ -596,11 +612,11 @@ function mountTone(el, st) {
     let steady = null;
     if (core.length > 20) { const sorted = core.slice().sort((a, b) => a - b), med = sorted[sorted.length >> 1]; const mad = core.reduce((a, d) => a + Math.abs(d - med), 0) / core.length; steady = Math.round(clamp(1 - (mad - 0.5) / 4, 0, 1) * 100); }
     score = `${secs >= LB_SEC - 0.3 ? '15 s' : secs.toFixed(1) + ' s'}${steady != null ? ` · ${steady}% steady` : ''}`;
-    prev = bow;
+    prev = bow; learn(bow);
   }
-  const shape = (pts, cls) => {
-    if (pts.length < 2) return '';
-    const top = pts.map(p => `${X(p.x).toFixed(1)},${(mid - vOf(p.db) * amp).toFixed(1)}`), bot = pts.slice().reverse().map(p => `${X(p.x).toFixed(1)},${(mid + vOf(p.db) * amp).toFixed(1)}`);
+  const shape = (b, cls) => {
+    const pts = b.pts; if (pts.length < 2) return '';
+    const top = pts.map(p => `${X(p.x).toFixed(1)},${(mid - vOf(p.db, b.range) * amp).toFixed(1)}`), bot = pts.slice().reverse().map(p => `${X(p.x).toFixed(1)},${(mid + vOf(p.db, b.range) * amp).toFixed(1)}`);
     return `<path d="M${top.join('L')}L${bot.join('L')}Z" ${cls}/>`;
   };
   const tick = () => {
@@ -616,9 +632,9 @@ function mountTone(el, st) {
     const cal = $('#tn-cal', el);
     if (cal) { cal.hidden = !calib; if (calib) cal.textContent = (calib.phase === 'soft' ? 'Play your softest steady note… ' : 'Now your loudest… ') + Math.max(0, Math.ceil((calib.until - performance.now()) / 1000)); }
     let out = '';
-    if (prev) out += shape(prev.pts, 'fill="var(--ink)" opacity=".12"');
+    if (prev) out += shape(prev, 'fill="var(--ink)" opacity=".12"');
     if (bow) {
-      out += shape(bow.pts, 'fill="var(--good)" opacity=".55" stroke="var(--good)" stroke-width="1.5"');
+      out += shape(bow, 'fill="var(--good)" opacity=".55" stroke="var(--good)" stroke-width="1.5"');
       const last = bow.pts[bow.pts.length - 1];
       if (last) out += `<line x1="${X(last.x).toFixed(1)}" x2="${X(last.x).toFixed(1)}" y1="6" y2="${H - 16}" stroke="var(--ink)" stroke-width="1.5" opacity=".6"/>`;
     } else if (rest) out += `<text x="${W / 2}" y="${mid - 4}" fill="var(--mute)" font-size="15" text-anchor="middle">${long() ? 'Next bow when you’re ready' : 'Rest'}</text>`;
