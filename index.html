@@ -174,6 +174,14 @@ input.plain{border:0;background:transparent;padding:0;min-height:30px;width:100%
 .side .tracep .hud b{font-size:24px}.side .tracep .hud span{font-size:15px}
 #tr-rec svg{width:18px;height:18px;fill:currentColor}
 .grid>.panel.wide{flex-basis:100%}
+#tn-str .on small{color:inherit;opacity:.85}
+/* metronome as the main feature (vibrato) */
+.panel.hero{display:flex;flex-direction:column;justify-content:center}
+.panel.hero .metro{gap:18px}.panel.hero .metro .bpmrow{gap:28px}
+.panel.hero .metro .play{width:104px;height:104px}.panel.hero .metro .play svg{width:42px;height:42px}
+.panel.hero .metro .bpm{font-size:120px}
+.panel.hero .metro .nudge{gap:12px}.panel.hero .metro .nudge button{min-width:72px;min-height:56px;font-size:20px}
+@media (max-width:560px){.panel.hero .metro .bpm{font-size:84px}.panel.hero .metro .play{width:80px;height:80px}.panel.hero .metro .nudge button{min-width:56px}}
 /* play-along */
 .sheet .reset{background:var(--surf2);border-radius:14px;padding:10px 14px;font-size:14px;line-height:1.45}
 .playrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
