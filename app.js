@@ -180,6 +180,13 @@ function pauseTimer(at) {
   if (st) prog(st.id).el += Math.max(0, ((at || Date.now()) - d.since) / 1000);
   d.running = false; save(); wake(false);
 }
+// starting something in a section (metronome, drone, play-along, recording, playing for a couple of seconds…)
+// resumes its timer if it was left paused
+function autoResume() {
+  const d = state.day;
+  if (route !== 'practice' || !d || d.running || d.finished || !d.tuned || !state.steps.length) return;
+  startTimer(); tickTop(); toast('Timer resumed');
+}
 function stopStepAudio() { A.Metro.stop(); A.Drone.stop(); droneOwner = null; }
 function leaveStep(complete) {
   const d = state.day;
@@ -495,7 +502,7 @@ function mountTone(el, st) {
       $('#tn-prev', el).onclick = () => { day = (day + 6) % 7; reset(); draw(); };
       $('#tn-next', el).onclick = () => { day = (day + 1) % 7; reset(); draw(); };
     } else $('#tn-str', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; lb.i = +b.dataset.i; save(); reset(); draw(); };
-    $('#tn-live', el).onclick = () => { s.toneLive = !s.toneLive; save(); reset(); draw(); };
+    $('#tn-live', el).onclick = () => { s.toneLive = !s.toneLive; if (s.toneLive) autoResume(); save(); reset(); draw(); };
     if (live) {
       const tb = $('#tn-beats', el); if (tb) tb.onclick = e => { const b = e.target.closest('button'); if (!b) return; s.toneBeats = +b.dataset.v; save(); reset(); draw(); };
       $('#tn-cal-b', el).onclick = () => { if (s.toneRange) { s.toneRange = null; save(); draw(); return; } calib = { phase: 'soft', until: performance.now() + 3500, vals: [], soft: null }; };
@@ -707,10 +714,12 @@ function mountSight(el, st) {
     $('#sr-i', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; sg.idx[g] = +b.dataset.v; save(); draw(); };
     $('#sr-next', el).onclick = () => { sg.played[g + '-' + i] = true; if (i < list.length - 1) sg.idx[g] = i + 1; else toast('All five done at grade ' + g); save(); draw(); };
     $('#sr-look', el).onclick = () => {
+      autoResume();
       clearInterval(lookT); look = 30; draw();
       lookT = setInterval(() => { look--; const b = $('#sr-look', el); if (look <= 0) { clearInterval(lookT); look = 0; toast('Time’s up: play it through'); if (b) b.textContent = 'Start 30 s look'; } else if (b) b.textContent = 'Look: ' + look + ' s'; }, 1000);
     };
     $('#sr-hear', el).onclick = () => {
+      autoResume();
       if (playing) return;
       const tr = v.setUpAudio({}).tracks[0].filter(n => n.cmd === 'note');
       const whole = ({ 'q.': 8 / 3, e: 8 }[ex.tempo.beat] || 4) * 60 / ex.tempo.bpm;
@@ -754,7 +763,7 @@ function mountMetro(el, o) {
     $('.more', el).onclick = () => { adv = !adv; draw(); };
     $('.play', el).onclick = () => {
       if (A.Metro.on && metroOwner === o.key) A.Metro.stop();
-      else { A.Metro.stop(); metroOwner = o.key; A.Metro.start({ bpm: getB(), beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp, muted: !m.sound }); }
+      else { A.Metro.stop(); metroOwner = o.key; A.Metro.start({ bpm: getB(), beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp, muted: !m.sound }); autoResume(); }
       draw();
     };
     $$('[data-d]', el).forEach(b => b.onclick = () => { setB(getB() + +b.dataset.d); showB(); });
@@ -787,7 +796,7 @@ function droneMidis(pc) {
   const s = state.settings, base = 55 + ((pc - 7 + 12) % 12) + (s.droneHigh ? 12 : 0);
   return s.droneMode === 'root' ? [base] : s.droneMode === 'root8' ? [base, base + 12] : [base, base + 7];
 }
-function startDrone(pc, owner) { refOn = null; droneOwner = owner; A.Drone.start(droneMidis(pc), state.settings.timbre, state.settings.droneVol); }
+function startDrone(pc, owner) { refOn = null; droneOwner = owner; A.Drone.start(droneMidis(pc), state.settings.timbre, state.settings.droneVol); autoResume(); }
 function mountDrone(el, o) {
   const s = state.settings;
   let adv = !!o.adv;
@@ -906,6 +915,7 @@ const live = [];
 let rec = null;
 // notes the scales play-along expects (times on the audio clock), drawn on the trace as targets
 let paGuide = null;
+let voiced = { since: 0, last: 0 };
 let bleed = null, bleedOn = false, bleedT = 0, bleedFirst = [], bleedCap = Infinity;
 A.Mic.on(ev => {
   if (ev.gated) return;   // a metronome tick was reaching the mic: leave a short gap rather than a wrong reading
@@ -924,6 +934,8 @@ A.Mic.on(ev => {
     if (m != null && !state.settings.aec && ev.rms < bleed * 2.2 && A.Drone.notes.some(d => { const k = Math.round((m - d) / 12); return Math.abs(m - d - 12 * k) < 0.3; })) m = null;
   } else bleedOn = false;
   live.push({ t: ev.t, midi: m, rms: ev.rms, clarity: ev.clarity });
+  // two seconds of clear playing while the section's timer is paused resumes it (short gaps are allowed)
+  if (m != null && ev.rms > 0.01) { if (!voiced.since || ev.t - voiced.last > 0.3) voiced.since = ev.t; voiced.last = ev.t; if (ev.t - voiced.since > 2 && state.day && !state.day.running) autoResume(); }
   while (live.length && ev.t - live[0].t > 20) live.shift();
   if (rec) rec.data.push({ t: ev.t - rec.start, midi: m });
 });
@@ -1004,7 +1016,7 @@ function mountTrace(el, o) {
     const fl = $('#tr-full', el); if (fl) fl.onclick = () => { if (!o.keyPick) { const L2 = o.lanes(); state.ui.traceKey = { tonic: L2.tonic, mode: L2.mode }; } go('trace'); };
     const rb = $('#tr-rec', el); if (rb) rb.onclick = async () => {
       if (!A.Mic.running) { toast('Start listening first'); return; }
-      if (!(rec && rec.owner === el)) { if (!A.Mic.startRecording()) { toast('Recording is not supported in this browser'); return; } rec = { start: A.getCtx().currentTime, data: [], owner: el }; head(); }
+      if (!(rec && rec.owner === el)) { if (!A.Mic.startRecording()) { toast('Recording is not supported in this browser'); return; } rec = { start: A.getCtx().currentTime, data: [], owner: el }; head(); autoResume(); }
       else { const r = rec; rec = null; const blob = await A.Mic.stopRecording(); review = { data: r.data, url: blob ? URL.createObjectURL(blob) : null, dur: r.data.length ? r.data[r.data.length - 1].t : 0, cursor: 0, off: r.start }; head(); }
     };
     if (audio) { audio.pause(); audio = null; }
@@ -1214,7 +1226,8 @@ function bindScaleOptions(root, D, onChange) {
 // Tone: half clarity (the pitch detector's confidence: 100% at 0.90 and above, 0 at 0.80, so airy, choked or scratchy
 // notes lose marks), half evenness (each note's loudness against the run's median: no loss within 3 dB, 0 at 9 dB,
 // so sagging on shifts and string crossings counts).
-// Distinction needs pitch 85%+ and tone 75%+; otherwise the best is Merit.
+// Each grade needs the pitch score on its own to reach it too (Pass 55%, Merit 70%, Distinction 85%), so good tone
+// can't carry out-of-tune playing; Distinction also needs tone 75%+.
 function gradeRun(marks) {
   const heard = marks.filter(m => m.dev != null);
   const mean = a => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
@@ -1223,9 +1236,12 @@ function gradeRun(marks) {
   const dbs = withDb.map(m => m.db).sort((a, b) => a - b), mid = dbs.length ? dbs[dbs.length >> 1] : 0;
   const tone = withDb.length ? Math.round(mean(withDb.map(m => 0.5 * clamp((m.clar - 0.8) / 0.1, 0, 1) + 0.5 * clamp(1 - (Math.abs(m.db - mid) - 3) / 6, 0, 1))) * 100) : null;
   const score = tone == null ? pitch : Math.round(0.7 * pitch + 0.3 * tone);
-  let grade = score >= 85 ? 'Distinction' : score >= 70 ? 'Merit' : score >= 55 ? 'Pass' : 'Fail';
-  if (grade === 'Distinction' && (pitch < 85 || (tone != null && tone < 75))) grade = 'Merit';
-  return { score, pitch, tone, grade };
+  const G = ['Fail', 'Pass', 'Merit', 'Distinction'], band = v => v >= 85 ? 3 : v >= 70 ? 2 : v >= 55 ? 1 : 0;
+  // tone can pull the grade down but never lift it above what the pitch earns on its own
+  let g = Math.min(band(score), band(pitch)), held = band(pitch) < band(score) ? 'pitch' : null;
+  if (g === 3 && tone != null && tone < 75) { g = 2; held = 'tone'; }
+  const grade = G[g];
+  return { score, pitch, tone, grade, held };
 }
 const bestHtml = b => b ? `<span class="muted">Today’s best</span> <b class="gr ${b.grade[0].toLowerCase()}">${b.grade}</b> ${b.score}% <span class="muted">at ♩ ${b.bpm}</span>` : '';
 const pillBadge = b => b ? `<em class="gb ${b.grade[0].toLowerCase()}" title="Today’s best: ${b.grade} ${b.score}%">${b.grade[0]}</em>` : '';
@@ -1275,6 +1291,7 @@ function mountScalesStep(el, ctx, st) {
     $$('.check li', el).forEach(li => li.onclick = () => { sc.i = +li.dataset.i; delete sc.done[items[sc.i].type]; save(); draw(); restartDrone(); });
     $('#sc-prev', el).onclick = () => { if (sc.i > 0) { sc.i--; delete sc.done[items[sc.i].type]; save(); draw(); restartDrone(); } };
     $('#sc-next', el).onclick = () => {
+      autoResume();
       sc.done[it.type] = true;
       if (!last) sc.i++; else toast('All scales ticked off for today');
       save(); draw(); restartDrone();
@@ -1291,6 +1308,7 @@ function mountScalesStep(el, ctx, st) {
   const markPill = (i, b) => { const li = $$('.check li', el)[i]; if (!li) return; const old = $('.gb', li); if (old) old.remove(); li.insertAdjacentHTML('beforeend', pillBadge(b)); };
   const setGo = on => { const b = $('#pa-go', el); if (b) { b.innerHTML = on ? I.stop + ' Stop' : I.play + ' Play along'; b.classList.toggle('primary', !on); } };
   const startRun = async (D, it) => {
+    autoResume();
     if (!A.Mic.running && !(await startMic())) toast('Playing along without intonation marks');
     const c = A.getCtx(), bpm = tempoOf(it.type), beat = 60 / bpm, npb = npbOf(it.type);
     const m = state.metro, count = m.beats >= 2 ? m.beats : 4;
@@ -1342,7 +1360,7 @@ function mountScalesStep(el, ctx, st) {
           const r = gradeRun(run.marks), best = (state.day.best = state.day.best || {})[D.skey];
           const isBest = !best || r.score > best.score || (r.score === best.score && bpm > best.bpm);
           if (isBest) state.day.best[D.skey] = { score: r.score, grade: r.grade, bpm };
-          html = `<b class="gr ${r.grade[0].toLowerCase()}">${r.grade}</b> ${r.score}% at ♩ ${bpm} <span class="muted">(Pitch ${r.pitch}%${r.tone != null ? ` · Tone ${r.tone}%` : ''})</span>${isBest && best ? ' · <b>new best today!</b>' : ''}<br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out`;
+          html = `<b class="gr ${r.grade[0].toLowerCase()}">${r.grade}</b> ${r.score}% at ♩ ${bpm} <span class="muted">(Pitch ${r.pitch}%${r.tone != null ? ` · Tone ${r.tone}%` : ''}${r.held ? ` · held back by ${r.held}` : ''})</span>${isBest && best ? ' · <b>new best today!</b>' : ''}<br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out`;
           if (r.grade === 'Distinction' && bpm < tgt) { html += ` · ready for ♩ ${Math.min(tgt, bpm + 4)}`; P.tempo[it.type] = Math.min(tgt, bpm + 4); $('#pa-bpm', el).textContent = '♩ ' + P.tempo[it.type]; }
           else if (r.grade === 'Distinction') html += ' · at target tempo ✓';
           if (isBest) { const bb = $('#pa-best', el); if (bb) bb.innerHTML = bestHtml(state.day.best[D.skey]); }
