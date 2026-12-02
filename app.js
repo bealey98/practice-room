@@ -950,7 +950,7 @@ A.Mic.on(ev => {
   live.push({ t: ev.t, midi: m, rms: ev.rms, clarity: ev.clarity });
   // two seconds of clear playing while the section's timer is paused resumes it (short gaps are allowed)
   if (m != null && ev.rms > 0.01) { if (!voiced.since || ev.t - voiced.last > 0.3) voiced.since = ev.t; voiced.last = ev.t; if (ev.t - voiced.since > 2 && state.day && !state.day.running) autoResume(); }
-  while (live.length && ev.t - live[0].t > 20) live.shift();
+  while (live.length && ev.t - live[0].t > 60) live.shift();   // a minute: long enough to look back over a whole run
   if (rec) rec.data.push({ t: ev.t - rec.start, midi: m });
 });
 function laneInfo(tonic, mode) {
@@ -973,8 +973,9 @@ function nearest(p, info, just) {
 }
 // categories (for counting): in tune up to 12¢, a little off up to 25¢, out beyond
 const devColor = d => { const a = Math.abs(d); return a < 12.5 ? 'good' : a < 25 ? 'warn' : 'bad'; };
-// continuous colour for drawing: solid green to 5¢, fading to yellow at 20¢, to red at 30¢.
-// Mixed in OKLab so the in-between shades stay bright rather than muddy.
+// Colour for a pitch reading: white (the ink colour) when in tune, shading to orange when sharp and purple when flat,
+// at full strength by 30¢. Past 50¢ the reading is nearer the next semitone, so it switches sides. Mixed in OKLab so
+// the in-between shades stay clean.
 const rgbOf = c => (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
 const toLin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
 const toSrgb = v => { v = v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055; return Math.round(clamp(v, 0, 1) * 255); };
@@ -988,18 +989,18 @@ function fromOklab([L, a, b]) {
   return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * q, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * q, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * q].map(toSrgb);
 }
 let gradCache = null;
+// d: cents from the target. 99 or more marks a wrong note (shown in red).
 function devShade(d, col) {
-  if (!gradCache || gradCache.key !== col.good + col.warn + col.bad) {
-    const G = oklab(rgbOf(col.good)), Y = oklab(rgbOf(col.warn)), R = oklab(rgbOf(col.bad));
+  if (Math.abs(d) >= 99) return col.bad;
+  const key = col.ink + col.sharp + col.flat;
+  if (!gradCache || gradCache.key !== key) {
+    const W0 = oklab(rgbOf(col.ink)), Sh = oklab(rgbOf(col.sharp)), Fl = oklab(rgbOf(col.flat));
     const mix = (A, B, t) => A.map((v, i) => v + (B[i] - v) * t);
-    const table = [];
-    for (let c = 0; c <= 60; c++) {   // half-cent steps up to 30¢
-      const x = c / 2, lab = x <= 5 ? G : x <= 20 ? mix(G, Y, (x - 5) / 15) : mix(Y, R, Math.min(1, (x - 20) / 10));
-      const [r, g, b] = fromOklab(lab); table.push(`rgb(${r},${g},${b})`);
-    }
-    gradCache = { key: col.good + col.warn + col.bad, table };
+    const mk = C => { const t = []; for (let c = 0; c <= 100; c++) { const x = c / 2, [r, g, b] = fromOklab(mix(W0, C, clamp((x - 3) / 27, 0, 1))); t.push(`rgb(${r},${g},${b})`); } return t; };
+    gradCache = { key, sharp: mk(Sh), flat: mk(Fl) };   // half-cent steps, 0 to 50¢
   }
-  return gradCache.table[Math.min(60, Math.round(Math.abs(d) * 2))];
+  const w = d - 100 * Math.round(d / 100);
+  return (w >= 0 ? gradCache.sharp : gradCache.flat)[Math.min(100, Math.round(Math.abs(w) * 2))];
 }
 function colors() {
   const probe = document.createElement('span'); document.body.appendChild(probe);
@@ -1009,6 +1010,8 @@ function colors() {
 }
 function mountTrace(el, o) {
   let review = null, blind = false, audio = null;
+  // tapping the trace while it shows your last run goes back to live
+  el.addEventListener('click', e => { if (e.target.tagName === 'CANVAS' && paGuide && paGuide.done) paGuide = null; });
   const tun = () => TUNINGS[state.settings.traceTuning] ? state.settings.traceTuning : 'just';
   const head = () => {
     const L = o.lanes();
@@ -1067,12 +1070,15 @@ function mountTrace(el, o) {
     else { data = live; tEnd = live.length ? Math.max(live[live.length - 1].t, now - 0.05) : now; }
     // during a scales play-along, look ahead: "now" sits two-thirds across and the coming notes show to its right
     const lag = A.Mic.lag();
-    const G = !o.vibrato && !review && !(rec && rec.owner === el) && paGuide && now < paGuide.end + lag + 2 ? paGuide : null;
-    let tView = tEnd;
-    if (G) tView = now + win * 0.34;
-    const tStart = tView - win;
-    const x = t => (t - tStart) / win * (W - 64);
-    const hide = blind && !review;
+    const G = !o.vibrato && !review && !(rec && rec.owner === el) && paGuide && (paGuide.done || now < paGuide.end + lag + 2) ? paGuide : null;
+    const look = G && G.done;   // after a run: show the whole run, still
+    let tView = tEnd, win2 = win;
+    if (look) { data = G.data || []; tView = G.end + lag + 0.4; win2 = tView - (G.notes[0].t0 + lag - 0.4); tEnd = tView; }
+    else if (G) tView = now + win * 0.34;
+    const tStart = tView - win2;
+    const x = t => (t - tStart) / win2 * (W - 64);
+    // listen first: during a run your pitch line and readout stay hidden
+    const hide = (blind && !review) || (traceHush && !look);
     const hud = $('.hud', el);
     // faint one-second lines (every 5th a little stronger), unless metronome beats are drawn instead
     for (let sec = Math.ceil(tStart); sec <= tView; sec++) {
@@ -1131,9 +1137,11 @@ function mountTrace(el, o) {
       if (near.length) want = near.reduce((a, n) => a + n.tgt, 0) / near.length;
     }
     center = center == null ? want : center + (want - center) * 0.08;
-    const span = H < 260 ? 7 : H < 360 ? 9 : 13, lo = center - span / 2, hi = center + span / 2;
+    let span = H < 260 ? 7 : H < 360 ? 9 : 13, lo = center - span / 2, hi = center + span / 2;
+    if (look) { const ts = G.notes.map(n => n.tgt); lo = Math.min(...ts) - 1; hi = Math.max(...ts) + 1; span = hi - lo; }
     const y = m => H - (m - lo) / (hi - lo) * H;
     for (let m = Math.floor(lo); m <= Math.ceil(hi); m++) {
+      if (look) break;   // too many to draw across a whole run: the note bars show the pitches instead
       const deg = ((m - info.tpc) % 12 + 12) % 12, inS = info.set.has(deg), tgt = targetOf(m, info, J), ty = y(tgt);
       if (inS) { g.fillStyle = col.good; g.globalAlpha = 0.08; g.fillRect(0, y(tgt + 0.1), W, y(tgt - 0.1) - y(tgt + 0.1)); g.globalAlpha = 1; g.strokeStyle = deg === 0 ? col.acc : col.line; g.lineWidth = deg === 0 ? 2 : 1; }
       else { g.strokeStyle = col.line; g.lineWidth = 1; g.setLineDash([3, 5]); }
@@ -1146,24 +1154,30 @@ function mountTrace(el, o) {
       for (const n of G.notes) {
         const a = x(n.t0 + lag), b = x(n.t1 + lag) - 2;
         if (b < 0 || a > W - 56) continue;
-        const yy = y(n.tgt), isCur = now >= n.t0 + lag && now < n.t1 + lag;
-        g.fillStyle = n.marked ? devShade(n.dev, col) : col.acc;
-        g.globalAlpha = n.marked ? 0.55 : isCur ? 0.8 : 0.45;
+        const yy = y(n.tgt), isCur = !look && now >= n.t0 + lag && now < n.t1 + lag, shown = n.marked && (look || !G.hush);
+        g.fillStyle = shown ? devShade(n.dev, col) : col.acc;
+        g.globalAlpha = shown ? 0.55 : isCur ? 0.8 : 0.45;
         const r = Math.min(bh / 2, Math.max(1, (b - a) / 2));
         g.beginPath(); g.roundRect ? g.roundRect(a, yy - bh / 2, Math.max(2, b - a), bh, r) : g.rect(a, yy - bh / 2, Math.max(2, b - a), bh); g.fill();
         if (isCur) { g.globalAlpha = 0.9; g.strokeStyle = col.acc; g.lineWidth = 1.5; g.stroke(); }
         g.globalAlpha = 1;
       }
-      // the count-in, then a line marking now
-      const nx = x(now); g.strokeStyle = col.ink; g.globalAlpha = 0.5; g.lineWidth = 1.5;
-      g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke(); g.globalAlpha = 1;
-      if (now < G.notes[0].t0 + lag) { g.fillStyle = col.acc; g.font = '600 15px system-ui,sans-serif'; g.fillText('Get ready…', Math.min(nx + 10, W - 150), 16); g.font = '13px system-ui,sans-serif'; }
+      if (look) { g.fillStyle = col.mute; g.fillText('Your last run · tap for live', 8, 14); }
+      else {
+        // the count-in, then a line marking now
+        const nx = x(now); g.strokeStyle = col.ink; g.globalAlpha = 0.5; g.lineWidth = 1.5;
+        g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke(); g.globalAlpha = 1;
+        if (now < G.notes[0].t0 + lag) { g.fillStyle = col.acc; g.font = '600 15px system-ui,sans-serif'; g.fillText('Get ready…', Math.min(nx + 10, W - 150), 16); g.font = '13px system-ui,sans-serif'; }
+        if (G.hush) { g.fillStyle = col.mute; g.fillText('Listening… your pitch shows when the run ends', 8, H - 12); }
+      }
     }
     if (!hide) {
       g.lineWidth = 3.5; g.lineCap = 'round'; let pp = null;
       for (const d of data) {
         if (d.t < tStart - 0.1 || d.t > tEnd || d.midi == null) { pp = null; continue; }
-        const n = nearest(d.midi, info, J), p = [x(d.t), y(d.midi), d.t];
+        let n = nearest(d.midi, info, J);
+        if (look) { const due = G.notes.find(q => d.t >= q.t0 + lag && d.t < q.t1 + lag); if (due) { const dv = (d.midi - due.tgt) * 100; n = { dev: Math.abs(dv) > 50 ? 99 : dv }; } }
+        const p = [x(d.t), y(d.midi), d.t];
         if (pp && d.t - pp[2] < 0.06) { g.strokeStyle = n ? devShade(n.dev, col) : col.mute; g.beginPath(); g.moveTo(pp[0], pp[1]); g.lineTo(p[0], p[1]); g.stroke(); }
         pp = p;
       }
@@ -1260,43 +1274,138 @@ function gradeRun(marks) {
 const bestHtml = b => b ? `<span class="muted">Today’s best</span> <b class="gr ${b.grade[0].toLowerCase()}">${b.grade}</b> ${b.score}% <span class="muted">at ♩ ${b.bpm}</span>` : '';
 const pillBadge = b => b ? `<em class="gb ${b.grade[0].toLowerCase()}" title="Today’s best: ${b.grade} ${b.score}%">${b.grade[0]}</em>` : '';
 const SHORT = { major: 'Major', harmonic: 'Harm. minor', melodic: 'Mel. minor', natural: 'Nat. minor', chromatic: 'Chromatic', arpMajor: 'Major arp.', arpMinor: 'Minor arp.', arpMaj7: 'Maj 7th arp.', arpMin7: 'Min 7th arp.', arpDom7: 'Dom. 7th', arpDim7: 'Dim. 7th' };
+/* ---- scale practice memory: how each note went in recent runs, to spot trouble ---- */
+const noteName = n => 'CDEFGAB'[n.li] + (n.acc > 0 ? '♯'.repeat(n.acc) : '♭'.repeat(-n.acc));
+function recordScaleRun(skey, kind, devs, settle) {
+  const all = state.scaleStats = state.scaleStats || {};
+  const r = all[skey] = all[skey] || { runs: [] };
+  const rd = v => v == null ? null : Math.round(v * 10) / 10;
+  r.runs.push({ t: Date.now(), kind, dev: devs.map(rd), settle: settle ? settle.map(rd) : null });
+  if (r.runs.length > 12) r.runs = r.runs.slice(-12);
+  save();
+}
+// A note is a trouble spot when it was off (more than 12¢, or a wrong note) in at least 3 of its last 5 runs and is
+// either off by over 12¢ on average or leans consistently one way by 8¢ or more; or when it took over 3 s to settle
+// in 3 of the last 5 Check runs. Neighbouring notes that lean the same way by a similar amount are one hand position
+// set slightly off, so they're grouped into one phrase, starting from the note before (where the position was set).
+function troubleSpots(D) {
+  const rec = (state.scaleStats || {})[D.skey]; if (!rec) return [];
+  const n = D.notes.length, runs = rec.runs.filter(r => r.dev.length === n).slice(-5);
+  if (runs.length < 3) return [];
+  const mean = a => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
+  const vals = i => runs.map(r => r.dev[i]).filter(v => v != null);
+  const lean = D.notes.map((_, i) => { const v = vals(i).filter(x => Math.abs(x) < 99); return v.length ? mean(v) : 0; });
+  const prob = D.notes.map((_, i) => {
+    const v = vals(i); if (v.length < 3) return null;
+    const off = v.filter(x => Math.abs(x) > 12).length, meanAbs = mean(v.map(x => Math.min(60, Math.abs(x))));
+    const slow = runs.map(r => r.settle && r.settle[i]).filter(x => x != null && x > 3).length;
+    if ((off >= 3 && (meanAbs > 12 || Math.abs(lean[i]) >= 8)) || slow >= 3) return { off, of: v.length, meanAbs, slow };
+    return null;
+  });
+  const same = (j, k) => Math.sign(lean[j]) === Math.sign(lean[k]) && Math.abs(lean[j]) >= 5 && Math.abs(lean[j] - lean[k]) < 10;
+  let spots = [];
+  prob.forEach((p, i) => {
+    if (!p) return;
+    let s0 = i, e = i;
+    while (s0 > 0 && same(s0 - 1, s0)) s0--;
+    while (e < n - 1 && same(e + 1, e)) e++;
+    let a = Math.max(0, s0 - 1);
+    if (e - a > 5) { a = Math.max(a, i - 3); e = Math.min(e, a + 5); }
+    spots.push({ a, b: e, s0, i, sev: p.meanAbs * p.off + p.slow * 10, p });
+  });
+  // merge overlapping phrases, keep the most severe description
+  spots.sort((x, y) => x.a - y.a);
+  const merged = [];
+  for (const sp of spots) {
+    const last = merged[merged.length - 1];
+    if (last && sp.a <= last.b) { last.b = Math.max(last.b, sp.b); if (sp.sev > last.top.sev) last.top = sp; last.sev += sp.sev; }
+    else merged.push({ a: sp.a, b: sp.b, top: sp, sev: sp.sev });
+  }
+  const hidden = ((state.day.hideSpots || {})[D.skey]) || [];
+  return merged.filter(m => !hidden.includes(m.a + '-' + m.b)).sort((x, y) => y.sev - x.sev).slice(0, 2).map(m => {
+    const t = m.top, ln = lean[t.s0], nm = noteName(D.notes[t.s0]);
+    let text;
+    if (t.p.slow >= 3 && t.p.off < 3) text = `Slow to settle on ${noteName(D.notes[t.i])}: over 3 seconds in ${t.p.slow} of the last ${runs.length} Check runs.`;
+    else if (Math.abs(ln) >= 8 && t.s0 < t.i + 1 && m.b > t.s0) text = `From ${nm} the notes lean ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢): the hand position set there is off. Off in ${t.p.off} of the last ${t.p.of} runs.`;
+    else if (Math.abs(ln) >= 8) text = `${noteName(D.notes[t.i])} lands ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢), off in ${t.p.off} of the last ${t.p.of} runs.`;
+    else text = `${noteName(D.notes[t.i])} is unsteady: off by about ${Math.round(t.p.meanAbs)}¢ in ${t.p.off} of the last ${t.p.of} runs.`;
+    const land = Math.max(1, t.s0), dep = land - 1;
+    return { a: m.a, b: m.b, text, dep, land };
+  });
+}
+// draw the trouble spots as soft wavy underlines under their notes (one per line of music they cover)
+function drawSpots(box, D, spots, onPick) {
+  const svg = $('svg', box); if (!svg) return;
+  $$('.spot', svg).forEach(x => x.remove());
+  const els = $$('.abcjs-note', box); if (els.length !== D.notes.length) return;
+  const NS = 'http://www.w3.org/2000/svg';
+  spots.forEach((sp, k) => {
+    const byLine = {};
+    for (let i = sp.a; i <= sp.b; i++) {
+      const e = els[i], ln = ([...e.classList].find(c => /^abcjs-l\d+$/.test(c)) || 'l0');
+      const bb = e.getBBox(); (byLine[ln] = byLine[ln] || []).push(bb);
+    }
+    const g = document.createElementNS(NS, 'g'); g.setAttribute('class', 'spot'); g.dataset.k = k;
+    Object.values(byLine).forEach(bbs => {
+      const x1 = Math.min(...bbs.map(b => b.x)) - 3, x2 = Math.max(...bbs.map(b => b.x + b.width)) + 3, y = Math.max(...bbs.map(b => b.y + b.height)) + 7;
+      let d = `M${x1},${y}`; for (let x = x1; x < x2; x += 6) d += ` q1.5,-3 3,0 t3,0`;
+      const path = document.createElementNS(NS, 'path'); path.setAttribute('d', d); path.setAttribute('class', 'spot-line');
+      const hit = document.createElementNS(NS, 'rect'); hit.setAttribute('x', x1); hit.setAttribute('y', y - 12); hit.setAttribute('width', x2 - x1); hit.setAttribute('height', 22); hit.setAttribute('class', 'spot-hit');
+      g.append(path, hit);
+    });
+    // keep the stave's own note-tapping (fingering editor) from also firing
+    ['pointerdown', 'mousedown', 'touchstart', 'mouseup', 'pointerup'].forEach(ev => g.addEventListener(ev, e => e.stopPropagation()));
+    g.addEventListener('click', e => { e.stopPropagation(); onPick(sp, g); });
+    svg.appendChild(g);
+  });
+}
+
+/* ---- the scales step: today's list, the stave, Check runs, play-along, and phrase exercises ---- */
+let traceHush = false;   // while a run is on (with "listen first"), the trace hides your pitch until it ends
 function mountScalesStep(el, ctx, st) {
   let opts = false, run = null;
   const P = state.play;
+  state.day.checked = state.day.checked || {};
+  const LF = () => state.settings.listenFirst !== false;
   const restartDrone = () => { if (A.Drone.playing && droneOwner === ctx.drone.key) startDrone(ctx.drone.get(), ctx.drone.key); const p = $('#p-drone'); if (p && p._redraw) p._redraw(); };
   const tempoOf = t => P.tempo[t] || 60, targetOf2 = t => P.target[t] || 80;
   const npbOf = t => S.TYPES[t].chord ? 1 : 2;   // arpeggios in crotchets, scales in quavers
-  const stopRun = (keepMarks) => {
+  const stopRun = (keepMarks, keepLook) => {
+    traceHush = false; el.classList.remove('running');
+    if (!keepLook && paGuide) paGuide = null;
     if (!run) return;
     cancelAnimationFrame(run.raf);
-    if (metroOwner === st.id) A.Metro.stop();
+    if (run.timed && metroOwner === st.id) A.Metro.stop();
     const p = $('#p-metro'); if (p && p._redraw) p._redraw();
-    if (!keepMarks) run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none'); e.style.color = ''; });
-    paGuide = null; run = null; A.Mic.expect = null;
+    if (!keepMarks) run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
+    run = null; A.Mic.expect = null;
   };
   cleanup.push(() => stopRun(true));
+  let D = null, it = null;
   const draw = () => {
     stopRun();
     const items = scaleItems(), sc = state.day.scales;
     sc.i = clamp(sc.i, 0, Math.max(0, items.length - 1));
-    const it = items[sc.i];
+    it = items[sc.i];
     if (!it) { el.innerHTML = '<p class="muted">No scales are selected for today’s list.</p><button id="sc-edit">Choose scales</button>'; $('#sc-edit', el).onclick = drawEdit; return; }
     const allDone = items.every(x => sc.done[x.type]);
     const last = sc.i === items.length - 1;
-    const D = getScale(it.tonic, it.type, it.oct, it.start);
+    D = getScale(it.tonic, it.type, it.oct, it.start);
     const bpm = tempoOf(it.type), tgt = targetOf2(it.type), bests = state.day.best || {}, best = bests[D.skey];
+    const checked = state.day.checked[D.skey];
     el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
       <div class="scales pills"><ol class="check" style="margin-right:40px">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[x.type] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}" title="${esc(x.label)}"><span class="b">${sc.done[x.type] ? '✓' : ''}</span><span>${SHORT[x.type] || esc(x.label)}</span>${pillBadge(bests[getScale(x.tonic, x.type, x.oct, x.start).skey])}</li>`).join('')}</ol>
-      <div><div class="score" id="sc-score"></div>
+      <div><div class="score" id="sc-score" style="position:relative"></div>
         <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
-        <div class="playrow"><button class="primary" id="pa-go">${I.play} Play along</button>
+        <div class="playrow"><button class="primary" id="pa-go">${I.play} ${checked ? 'Play along' : 'Check run'}</button>${checked ? '' : '<button class="ghost small" id="pa-skip" title="Go straight to the timed play-along">skip</button>'}
           <button class="icon" id="pa-m" aria-label="Slower">−</button><span class="tempo" id="pa-bpm">♩ ${bpm}</span><button class="icon" id="pa-p" aria-label="Faster">+</button>
           <span class="muted small">target</span><input type="number" id="pa-tgt" value="${tgt}" min="30" max="240" style="width:72px" aria-label="Target tempo">
           <button class="sw ${P.guide ? 'on' : ''}" id="pa-guide" title="Plays each note with you. Intonation marks are less reliable while it plays."><span class="k"></span>Guide notes</button>
-          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : `${npbOf(it.type) === 1 ? 'One note' : 'Two notes'} to a beat after a one-bar count-in.`}</span>
+          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `${npbOf(it.type) === 1 ? 'One note' : 'Two notes'} to a beat after a one-bar count-in.` : 'First, an untimed Check run: each note moves on once you’ve held it within 8¢. Replay an earlier note to go back to it.'}</span>
           <span class="small" id="pa-best">${bestHtml(best)}</span></div>
         ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
     drawScore($('#sc-score', el), D, draw);
+    refreshSpots();
     $('.more', el).onclick = () => { opts = !opts; draw(); };
     if (opts) {
       bindScaleOptions(el, D, (k, v) => { const ref = state.scaleList.find(x => x.type === it.type); if (k === 'oct') { ref.oct = v; delete ref.start; } if (k === 'start') ref.start = v; save(); draw(); });
@@ -1310,20 +1419,155 @@ function mountScalesStep(el, ctx, st) {
       if (!last) sc.i++; else toast('All scales ticked off for today');
       save(); draw(); restartDrone();
     };
-    // play-along controls
     const setT = v => { P.tempo[it.type] = clamp(Math.round(v), 30, 240); save(); $('#pa-bpm', el).textContent = '♩ ' + P.tempo[it.type]; };
     $('#pa-m', el).onclick = () => setT(tempoOf(it.type) - 4);
     $('#pa-p', el).onclick = () => setT(tempoOf(it.type) + 4);
     $('#pa-tgt', el).onchange = e => { P.target[it.type] = clamp(+e.target.value || 80, 30, 240); save(); };
     $('#pa-guide', el).onclick = e => { P.guide = !P.guide; e.currentTarget.classList.toggle('on', P.guide); save(); };
-    $('#pa-go', el).onclick = () => { if (run) { stopRun(); setGo(false); $('#pa-res', el).textContent = 'Stopped.'; } else startRun(D, it); };
+    const sk = $('#pa-skip', el); if (sk) sk.onclick = () => { state.day.checked[D.skey] = 'skipped'; save(); draw(); };
+    $('#pa-go', el).onclick = () => {
+      if (run) { stopRun(); setGo(false); $('#pa-res', el).textContent = 'Stopped.'; return; }
+      if (!state.day.checked[D.skey]) startStep({ kind: 'check', idxs: D.notes.map((_, i) => i) });
+      else startRun();
+    };
   };
+  function refreshSpots() {
+    const box = $('#sc-score', el); if (!box || !D) return;
+    const pop = $('.spot-pop', el); if (pop) pop.remove();
+    drawSpots(box, D, troubleSpots(D), (sp, g) => openSpot(sp, g, box));
+  }
+  // the little panel under a trouble spot: what's going on, and three ways to work on it
+  function openSpot(sp, g, box) {
+    const old = $('.spot-pop', el); if (old) { old.remove(); if (old.dataset.k === g.dataset.k) return; }
+    // placed in the panel (not the stave box, which clips) just under the underline
+    const r = g.getBoundingClientRect(), br = el.getBoundingClientRect();
+    const pop = document.createElement('div'); pop.className = 'spot-pop'; pop.dataset.k = g.dataset.k;
+    pop.style.top = (r.bottom - br.top + el.scrollTop + 4) + 'px'; pop.style.left = clamp(r.left - br.left, 8, Math.max(8, br.width - 352)) + 'px';
+    pop.innerHTML = `<div>${esc(sp.text)}</div><div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
+      <button class="primary" data-x="step">Step through</button><button data-x="loop">Loop slowly</button><button data-x="drill">Landing drill</button><button class="ghost" data-x="hide">Hide today</button><button class="ghost icon" data-x="close" aria-label="Close">×</button></div>`;
+    el.appendChild(pop);
+    pop.onclick = e => {
+      const b = e.target.closest('button'); if (!b) return;
+      pop.remove();
+      const n = D.notes.length, idxs = []; for (let i = sp.a; i <= Math.min(n - 1, sp.b + 1); i++) idxs.push(i);
+      if (b.dataset.x === 'hide') { const h = state.day.hideSpots = state.day.hideSpots || {}; (h[D.skey] = h[D.skey] || []).push(sp.a + '-' + sp.b); save(); refreshSpots(); }
+      if (b.dataset.x === 'step') startStep({ kind: 'step', idxs });
+      if (b.dataset.x === 'drill') startStep({ kind: 'drill', idxs: [sp.dep, sp.land] });
+      if (b.dataset.x === 'loop') startLoop(idxs[0], idxs[idxs.length - 1]);
+    };
+  }
   const sc_i = () => state.day.scales.i;
   const markPill = (i, b) => { const li = $$('.check li', el)[i]; if (!li) return; const old = $('.gb', li); if (old) old.remove(); li.insertAdjacentHTML('beforeend', pillBadge(b)); };
-  const setGo = on => { const b = $('#pa-go', el); if (b) { b.innerHTML = on ? I.stop + ' Stop' : I.play + ' Play along'; b.classList.toggle('primary', !on); } };
-  const startRun = async (D, it) => {
+  const setGo = (on, label) => { const b = $('#pa-go', el); if (b) { b.innerHTML = on ? I.stop + ' Stop' : I.play + ' ' + (label || (state.day.checked[D.skey] ? 'Play along' : 'Check run')); b.classList.toggle('primary', !on); } const s2 = $('#pa-skip', el); if (s2) s2.hidden = on || !!state.day.checked[D.skey]; };
+  const noteEls = () => { const e = $$('#sc-score .abcjs-note', el); return e.length === D.notes.length ? e : []; };
+  const tuning = () => { const L = ctx.lanes(); return { info: laneInfo(L.tonic, L.mode), J: tuneTable() }; };
+
+  /* Untimed runs: the Check run (whole scale), Step through (a phrase, looped) and the Landing drill (two notes).
+     The highlighted note moves on once you've held it within 8¢ for a third of a second. What's recorded is where you
+     first landed (about 0.1–0.3 s after arriving) and how long it took to settle. Replaying one of the last few
+     notes moves the highlight back to it, so a hand position set wrong a note or two earlier can be reset. */
+  async function startStep(cfg) {
+    autoResume();
+    if (!A.Mic.running && !(await startMic())) { toast('This needs the microphone'); return; }
+    stopRun();
+    const els = noteEls(), { info, J } = tuning(), col = colors();
+    const idx = cfg.idxs, N = idx.length, gate = q => cfg.kind === 'drill' && q === 0 ? 25 : 8;
+    const tg = q => targetOf(D.notes[idx[q]].midi, info, J);
+    const fresh = () => idx.map(() => ({ land: null, settle: null, passed: false }));
+    let marks = fresh(), p = 0, arr = null, streak = 0, rounds = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null;
+    run = { els, raf: 0 };
+    el.classList.add('running'); traceHush = LF(); paGuide = null;
+    els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
+    setGo(true);
+    const res = $('#pa-res', el);
+    const clearFrom = k => { for (let q = k; q < N; q++) { marks[q] = { land: null, settle: null, passed: false }; const e = els[idx[q]]; if (e) { e.classList.remove('pa-cur', 'pa-pass'); e.style.color = ''; } } };
+    const setCur = () => { els.forEach(e => e.classList.remove('pa-cur')); const e = els[idx[p]]; if (e) e.classList.add('pa-cur'); A.Mic.expect = D.notes[idx[p]].midi; arr = null; };
+    setCur();
+    const label = { check: 'Check run', step: 'Step through', drill: 'Landing drill' }[cfg.kind];
+    const say = html => { if (html !== lastTxt) { res.innerHTML = html; lastTxt = html; bindRes(); } };
+    const bindRes = () => {
+      const bk = $('#st-back', res); if (bk) bk.onclick = () => { p = +bk.dataset.q; clearFrom(p); setCur(); };
+      const sk = $('#st-skip', res); if (sk) sk.onclick = () => { marks[p] = { land: arr && arr.land, settle: null, passed: true }; next(); };
+    };
+    const next = () => {
+      p++;
+      if (p < N) { setCur(); return; }
+      // end of the notes
+      if (cfg.kind === 'check') { finishCheck(); return; }
+      rounds++;
+      const clean = cfg.kind === 'drill' ? marks[1].land != null && Math.abs(marks[1].land) <= 8 : marks.every(m => m.land != null && Math.abs(m.land) <= 8);
+      streak = clean ? streak + 1 : 0;
+      if (streak >= 3) { stopRun(true); setGo(false); res.innerHTML = `${label} done: three clean in a row ✓`; toast(`${label}: three clean in a row`); return; }
+      say(`${clean ? 'Clean' : 'Not quite'} · ${streak} clean in a row (3 to finish)`);
+      wait = performance.now() + 900;   // a moment to see the colours, then round again
+    };
+    const finishCheck = () => {
+      const devs = D.notes.map(() => null), settle = D.notes.map(() => null);
+      marks.forEach((m, q) => { devs[idx[q]] = m.land; settle[idx[q]] = m.settle; });
+      recordScaleRun(D.skey, 'check', devs, settle);
+      state.day.checked[D.skey] = true;
+      const heard = marks.filter(m => m.land != null), first = heard.filter(m => Math.abs(m.land) <= 8).length;
+      let slow = -1; marks.forEach((m, q) => { if (m.settle != null && (slow < 0 || m.settle > marks[slow].settle)) slow = q; });
+      const html = `Check run done: landed within 8¢ straight away on <b>${first} of ${N}</b> notes${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
+      P.last = { key: D.skey, text: html }; save();
+      stopRun(true); setGo(false, 'Play along'); res.innerHTML = html; refreshSpots();
+    };
+    const loop = () => {
+      if (!run) return;
+      run.raf = requestAnimationFrame(loop);
+      if (wait) { if (performance.now() < wait) return; wait = 0; marks = fresh(); clearFrom(0); p = 0; setCur(); }
+      const now = A.getCtx().currentTime, T = tg(p);
+      const recent = live.filter(d => d.t > now - 0.33 && d.midi != null);
+      // the latest pitch heard in the last 0.1 s (single frames without a pitch are common and don't mean silence)
+      let lastR = null; for (let k = live.length - 1; k >= 0 && live[k].t > now - 0.1; k--) if (live[k].midi != null) { lastR = live[k]; break; }
+      // arriving: the first reading within 50¢ of the note
+      if (!arr && lastR && lastR.midi != null && Math.abs(lastR.midi - T) < 0.5) arr = { t: lastR.t, land: null };
+      if (arr && arr.land == null && now > arr.t + 0.32) {
+        const w = live.filter(d => d.t >= arr.t + 0.08 && d.t <= arr.t + 0.3 && d.midi != null && Math.abs(d.midi - T) < 0.5).map(d => (d.midi - T) * 100).sort((a, b) => a - b);
+        if (w.length >= 3) { arr.land = w[w.length >> 1]; if (marks[p].land == null) marks[p].land = arr.land; } else arr = null;   // a blip, not a landing
+      }
+      // moving on: the last third of a second held in tune
+      if (arr && arr.land != null && recent.length >= 8) {
+        const c = recent.map(d => (d.midi - T) * 100), inside = c.filter(v => Math.abs(v) <= gate(p)).length / c.length, med = c.slice().sort((a, b) => a - b)[c.length >> 1];
+        if (inside >= 0.8 && Math.abs(med) <= gate(p)) {
+          marks[p].settle = now - arr.t; marks[p].passed = true;
+          const e = els[idx[p]];
+          if (e) { e.classList.remove('pa-cur'); e.style.color = devShade(marks[p].land, col); e.classList.remove('pa-pass'); void e.getBBox(); e.classList.add('pa-pass'); }
+          prevT = T; departed = false;
+          next(); return;
+        }
+      }
+      // going back: holding one of the last few notes (a different pitch from this one) moves the highlight to it.
+      // Only once you've left the note just passed, so carrying on holding it doesn't count.
+      if (!departed && (!lastR || prevT == null || Math.abs(lastR.midi - prevT) > 0.3)) { departed = true; departT = now; }
+      const since2 = departed ? recent.filter(d => d.t > departT) : [];
+      if (since2.length >= 10) {
+        const med = since2.map(d => d.midi).sort((a, b) => a - b)[since2.length >> 1];
+        for (let k = p - 1; k >= Math.max(0, p - 4); k--) {
+          const Tk = tg(k);
+          if (Math.abs(med - Tk) < 0.3 && Math.abs(Tk - T) > 0.5) { p = k; clearFrom(k); setCur(); departed = true; departT = now; prevT = null; return; }
+        }
+      }
+      // status, with help if a note won't settle
+      const since = arr ? now - arr.t : 0;
+      let html = `${label} · note ${p + 1} of ${N} · hold it in tune to move on${cfg.kind !== 'check' ? ` · ${streak} clean in a row` : ''}`;
+      if (arr && since > 4) {
+        const cur = recent.length ? (recent.map(d => d.midi).sort((a, b) => a - b)[recent.length >> 1] - T) * 100 : 0;
+        let j = p - 1; while (j >= 0 && marks[j].land != null && Math.sign(marks[j].land) === Math.sign(cur) && Math.abs(marks[j].land) >= 4) j--;
+        const back = Math.max(0, j);
+        html += `<br>Not settling? Your hand may have been set ${cur > 0 ? 'sharp' : 'flat'} earlier. ${back < p ? `<button class="small" id="st-back" data-q="${back}">↶ From ${noteName(D.notes[idx[back]])}</button>` : ''}${since > 6 ? ' <button class="small ghost" id="st-skip">Skip note</button>' : ''}`;
+      }
+      say(html);
+    };
+    loop();
+  }
+
+  /* The timed play-along (whole scale). With "listen first" on, your pitch line and the note colours stay hidden
+     until the run ends; then the stave and the trace show the whole run. */
+  async function startRun() {
     autoResume();
     if (!A.Mic.running && !(await startMic())) toast('Playing along without intonation marks');
+    stopRun();
     const c = A.getCtx(), bpm = tempoOf(it.type), beat = 60 / bpm, npb = npbOf(it.type);
     const m = state.metro, count = m.beats >= 2 ? m.beats : 4;
     A.Metro.stop(); metroOwner = st.id; state.tempo[st.id] = bpm; save();
@@ -1333,14 +1577,15 @@ function mountScalesStep(el, ctx, st) {
     const times = D.notes.map((n, i) => t0 + i * beat / npb);
     const durs = D.notes.map((n, i) => i === D.notes.length - 1 ? 2 * beat : beat / npb);
     if (P.guide) D.notes.forEach((n, i) => A.playNote(n.midi, times[i], durs[i] * 0.92, 'sine', 0.16));
-    const els = $$('#sc-score .abcjs-note', el);
-    const L = ctx.lanes(), info = laneInfo(L.tonic, L.mode), J = tuneTable();
-    run = { els: els.length === D.notes.length ? els : [], marks: [], raf: 0, cur: -1 };
-    run.els.forEach(e => { e.classList.remove('pa-good', 'pa-warn', 'pa-bad', 'pa-none'); e.style.color = ''; });
+    const { info, J } = tuning(), lf = LF();
+    run = { els: noteEls(), marks: [], raf: 0, cur: -1, timed: true };
+    run.els.forEach(e => { e.classList.remove('pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
+    el.classList.add('running'); traceHush = lf;
     const pcol = colors();
     setGo(true);
     const res = $('#pa-res', el), endT = times[times.length - 1] + durs[durs.length - 1];
-    paGuide = { notes: D.notes.map((n, i) => ({ t0: times[i], t1: times[i] + durs[i], tgt: targetOf(n.midi, info, J), m: n.midi, dev: null })), start: t0 - count * beat, end: endT, info };
+    paGuide = { notes: D.notes.map((n, i) => ({ t0: times[i], t1: times[i] + durs[i], tgt: targetOf(n.midi, info, J), m: n.midi, dev: null })), start: t0 - count * beat, end: endT, info, hush: lf };
+    const paint = i => { const k = run.marks[i]; if (run.els[i]) { run.els[i].classList.remove('pa-cur'); run.els[i].classList.add('pa-' + k.k); if (k.dev != null) run.els[i].style.color = devShade(Math.abs(k.dev) > 50 ? 99 : k.dev, pcol); } };
     const loop = () => {
       if (!run) return;
       run.raf = requestAnimationFrame(loop);
@@ -1348,11 +1593,9 @@ function mountScalesStep(el, ctx, st) {
       if (vis < t0) { res.textContent = 'Count-in… ' + (count - Math.floor((t0 - vis) / beat)); res.classList.add('countin'); }
       else res.classList.remove('countin');
       let cur = -1; for (let i = 0; i < times.length; i++) if (times[i] <= vis) cur = i;
-      // tell the pitch detector which note is due at the mic now (it uses this to rule out octave slips)
       { let k = -1; for (let i = 0; i < times.length; i++) if (times[i] + lag - 0.08 <= now) k = i; A.Mic.expect = k >= 0 && now < endT + lag ? D.notes[k].midi : null; }
       if (vis > endT) cur = -1;
       if (cur !== run.cur) { if (run.els[run.cur]) run.els[run.cur].classList.remove('pa-cur'); if (run.els[cur]) run.els[cur].classList.add('pa-cur'); run.cur = cur; if (cur >= 0) res.textContent = `Note ${cur + 1} of ${times.length}`; }
-      // mark each note once its listening window has passed: the middle of the note, shifted by the click-to-mic delay
       while (run.marks.length < times.length) {
         const i = run.marks.length, a = times[i] + durs[i] * 0.3 + lag, b = times[i] + Math.min(durs[i] * 0.9, durs[i] - 0.03) + lag;
         if (now < b + 0.02) break;
@@ -1365,14 +1608,16 @@ function mountScalesStep(el, ctx, st) {
         const clar = med(sounding.map(d => d.clarity || 0)), db = sounding.length ? 20 * Math.log10(med(sounding.map(d => d.rms)) + 1e-9) : null;
         run.marks.push({ k, dev, clar, db });
         if (paGuide && paGuide.notes[i]) paGuide.notes[i].dev = Math.abs(dev) > 50 ? 99 : dev, paGuide.notes[i].marked = true;
-        if (run.els[i]) { run.els[i].classList.remove('pa-cur'); run.els[i].classList.add('pa-' + k); if (dev != null) run.els[i].style.color = devShade(Math.abs(dev) > 50 ? 99 : dev, pcol); }
+        if (!lf) paint(i); else if (run.els[i]) run.els[i].classList.remove('pa-cur');
       }
       if (run.marks.length === times.length && now > endT + lag + 0.1) {
         const n = run.marks.length, cnt = k => run.marks.filter(x => x.k === k).length, heard = n - cnt('none');
         const tgt = targetOf2(it.type);
+        if (lf) run.marks.forEach((_, i) => paint(i));
         let html;
         if (!A.Mic.running || heard < n * 0.75) html = `Done at ♩ ${bpm}.${A.Mic.running ? ' Not enough was heard to grade it: play a little louder or move closer.' : ''}`;
         else {
+          recordScaleRun(D.skey, 'run', run.marks.map(x => x.dev == null ? null : Math.abs(x.dev) > 50 && Math.abs(x.dev) < 1100 ? 99 * Math.sign(x.dev) : x.dev));
           const r = gradeRun(run.marks), best = (state.day.best = state.day.best || {})[D.skey];
           const isBest = !best || r.score > best.score || (r.score === best.score && bpm > best.bpm);
           if (isBest) state.day.best[D.skey] = { score: r.score, grade: r.grade, bpm };
@@ -1384,11 +1629,69 @@ function mountScalesStep(el, ctx, st) {
         }
         P.last = { key: D.skey, text: html }; save();
         res.innerHTML = html;
-        stopRun(true); setGo(false);
+        // look after: the trace shows the whole run until you tap it or start something else
+        if (paGuide) { paGuide.done = true; paGuide.data = live.filter(d => d.t >= paGuide.start + lag - 0.3 && d.t <= endT + lag + 0.5); }
+        stopRun(true, true); setGo(false); refreshSpots();
       }
     };
     loop();
-  };
+  }
+
+  /* Loop slowly: a phrase on repeat with one beat's rest between, starting at about 70% of your tempo.
+     Three clean repeats in a row (every note within 12¢) earns +4 bpm, up to your normal tempo. */
+  async function startLoop(a, b, bpmIn) {
+    autoResume();
+    if (!A.Mic.running && !(await startMic())) { toast('This needs the microphone'); return; }
+    stopRun();
+    const goal = tempoOf(it.type), bpm = bpmIn || Math.max(40, Math.round(goal * 0.7 / 2) * 2);
+    const c = A.getCtx(), beat = 60 / bpm, npb = npbOf(it.type), u = beat / npb, idx = []; for (let i = a; i <= b; i++) idx.push(i);
+    const m = state.metro, count = m.beats >= 2 ? m.beats : 4;
+    A.Metro.stop(); metroOwner = st.id; state.tempo[st.id] = bpm;
+    A.Metro.start({ bpm, beats: count, sub: 1, accent: m.accent, ramp: { on: false }, muted: !m.sound });
+    const pm = $('#p-metro'); if (pm && pm._redraw) pm._redraw();
+    const grid0 = A.Metro._next, t0 = grid0 + count * beat;
+    const repStart = [t0];
+    const startOf = k => { while (repStart.length <= k) { const prev = repStart[repStart.length - 1] + idx.length * u + beat; repStart.push(grid0 + Math.ceil((prev - grid0) / beat - 1e-6) * beat); } return repStart[k]; };
+    const { info, J } = tuning(), col = colors(), els = noteEls();
+    run = { els, raf: 0, timed: true };
+    el.classList.add('running'); traceHush = LF(); paGuide = null;
+    els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
+    setGo(true);
+    const res = $('#pa-res', el);
+    let rep = 0, marks = [], streak = 0, curEl = null;
+    const loop = () => {
+      if (!run) return;
+      run.raf = requestAnimationFrame(loop);
+      const now = c.currentTime, vis = now - (c.outputLatency || 0), lag = A.Mic.lag(), R = startOf(rep);
+      if (vis < t0) { res.textContent = `Loop at ♩ ${bpm} · count-in… ${count - Math.floor((t0 - vis) / beat)}`; return; }
+      // highlight the note due now
+      const q = Math.floor((vis - R) / u), e = q >= 0 && q < idx.length ? els[idx[q]] : null;
+      if (e !== curEl) { if (curEl) curEl.classList.remove('pa-cur'); if (e) { e.classList.add('pa-cur'); if (q === 0) idx.forEach(i => { if (els[i]) els[i].style.color = ''; }); } curEl = e; }
+      { const k = Math.floor((now - lag - R) / u); A.Mic.expect = k >= 0 && k < idx.length ? D.notes[idx[k]].midi : null; }
+      // mark notes as their listening windows pass
+      while (marks.length < idx.length) {
+        const k = marks.length, ta = R + k * u + u * 0.3 + lag, tb = R + k * u + u * 0.9 + lag;
+        if (now < tb + 0.02) break;
+        const got = live.filter(d => d.t >= ta && d.t <= tb && d.midi != null).map(d => d.midi).sort((x, y) => x - y);
+        let dev = null; if (got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[idx[k]].midi, info, J)) * 100; if (Math.abs(dev - 1200) < 60) dev -= 1200; }
+        marks.push(dev);
+      }
+      if (marks.length === idx.length) {
+        // end of a repeat: show how it went, then count it
+        marks.forEach((dv, k) => { const x = els[idx[k]]; if (x) x.style.color = dv == null ? '' : devShade(Math.abs(dv) > 50 ? 99 : dv, col); });
+        const clean = marks.every(dv => dv != null && Math.abs(dv) < 12.5);
+        streak = clean ? streak + 1 : 0; marks = []; rep++;
+        if (streak >= 3) {
+          stopRun(true);
+          if (bpm >= goal) { setGo(false); res.innerHTML = `Phrase secure at ♩ ${bpm} ✓`; toast('Phrase secure at your tempo'); return; }
+          const nb = Math.min(goal, bpm + 4); res.innerHTML = `Three clean in a row: up to ♩ ${nb}`; setTimeout(() => startLoop(a, b, nb), 900); return;
+        }
+        res.innerHTML = `Loop at ♩ ${bpm} · ${clean ? 'clean' : 'not quite'} · ${streak} clean in a row (3 to ${bpm >= goal ? 'finish' : 'speed up'})`;
+      }
+    };
+    loop();
+  }
+
   const drawEdit = () => {
     stopRun();
     el.innerHTML = `<div class="row"><b class="grow">Today’s scale list</b><button class="primary" id="se-done">Done</button></div>
@@ -1505,6 +1808,7 @@ function vSettings(c) {
     <div class="panel"><div class="row"><span class="grow">Appearance</span>${seg('st-theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match device']], s.theme)}</div></div>
     <div class="panel"><div class="row"><span class="grow">Key of the week</span><select id="st-kow">${MAJ_KEYS.map(k => `<option value="${k}" ${k === s.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select></div></div>
     <div class="panel"><div class="row"><span class="grow">Reference pitch A</span><select id="st-a">${[438, 439, 440, 441, 442, 443, 444].map(v => `<option ${v === s.aRef ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="muted">Hz</span></div></div>
+    <div class="panel"><div class="row"><span class="grow">Listen first in scale runs<div class="muted small">During a timed run your pitch line and the note colours stay hidden; the whole run appears when it ends.</div></span>${seg('st-lf', [['1', 'On'], ['0', 'Off']], s.listenFirst === false ? '0' : '1')}</div></div>
     <div class="panel"><div class="row"><span class="grow">Full screen on first tap<div class="muted small">Hides the browser toolbar when you start. The corners button in the top bar switches it on and off any time.</div></span>${seg('st-full', [['1', 'On'], ['0', 'Off']], s.autoFull ? '1' : '0')}</div></div>
     <details class="panel"><summary style="cursor:pointer;min-height:32px">More settings</summary><div style="display:grid;gap:16px;margin-top:12px">
       <div class="row"><span class="grow">A new practice day starts at</span><select id="st-day">${[0, 1, 2, 3, 4, 5, 6].map(v => `<option value="${v}" ${v === s.dayStart ? 'selected' : ''}>${String(v).padStart(2, '0')}:00</option>`).join('')}</select></div>
@@ -1520,6 +1824,7 @@ function vSettings(c) {
   const segOn = (id, fn) => { $('#' + id).onclick = e => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); save(); render(); } }; };
   segOn('st-theme', v => { s.theme = v; applyTheme(); });
   segOn('st-full', v => { s.autoFull = v === '1'; });
+  segOn('st-lf', v => { s.listenFirst = v === '1'; });
   segOn('st-aec', v => { s.aec = v === '1'; A.Mic.restart(s.aec).catch(() => {}); });
   $('#st-kow').onchange = e => { s.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; save(); };
   $('#st-a').onchange = e => { s.aRef = +e.target.value; A.setARef(s.aRef); save(); };
