@@ -451,7 +451,7 @@ function targetAt(pts, x) {
 function mountTone(el, st) {
   const s = state.settings, dy = state.day;
   s.toneBeats = s.toneBeats || 8;
-  dy.toneMode = dy.toneMode || 'shapes';
+  dy.toneMode = dy.toneMode || 'long';
   dy.longBows = Object.assign({ i: 0, G: 0, D: 0, A: 0, E: 0 }, dy.longBows);
   const STR = ['G', 'D', 'A', 'E'], LB_SEC = 15, LB_PER = 60;
   let day = weekday(), raf = 0, wall = 0, lastStrDraw = 0;
@@ -483,10 +483,10 @@ function mountTone(el, st) {
       ? `${[5, 10].map(sec => `<line x1="${X(sec / LB_SEC)}" x2="${X(sec / LB_SEC)}" y1="8" y2="${H - 16}" stroke="var(--line)" stroke-dasharray="3 4"/><text x="${X(sec / LB_SEC)}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="middle">${sec} s</text>`).join('')}<text x="${W - 20}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="end">15 s</text>`
       : `<path d="M${curve(-1)} L${curve(1)} Z" fill="var(--acc)" opacity="${live ? .35 : .85}"/><text x="20" y="${H - 3}" fill="var(--mute)" font-size="9">frog</text><text x="${W - 20}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="end">tip</text>`;
     const lb = dy.longBows;
-    el.innerHTML = `<div class="row" style="margin-bottom:4px"><div class="seg-ctl" id="tn-mode"><button data-v="shapes" class="${L ? '' : 'on'}">Shapes</button><button data-v="long" class="${L ? 'on' : ''}">Long bows</button></div>
+    el.innerHTML = `<div class="row" style="margin-bottom:4px"><div class="seg-ctl" id="tn-mode"><button data-v="long" class="${L ? 'on' : ''}">Long bows</button><button data-v="shapes" class="${L ? '' : 'on'}">Shapes</button></div>
         <span class="grow"></span><button class="sw ${live ? 'on' : ''}" id="tn-live"><span class="k"></span>Live</button>
         ${L ? '' : '<button class="icon" id="tn-prev" aria-label="Previous shape">‹</button><button class="icon" id="tn-next" aria-label="Next shape">›</button>'}</div>
-      ${L ? `<div class="row"><div class="grow"><h2>Long bows</h2><div class="muted small">15-second bows with the fullest, steadiest sound you can keep. About a minute on each string.</div></div>
+      ${L ? `<div class="row"><div class="grow"><h2>Long bows</h2><div class="muted small">15-second bows with the fullest, steadiest sound you can keep. About a minute on each string${live ? ': the string is picked up from what you play' : ''}.</div></div>
           <div class="seg-ctl" id="tn-str">${STR.map((n, i) => `<button data-i="${i}" class="${i === lb.i ? 'on' : ''}">${lb[n] >= LB_PER ? '✓ ' : ''}${n} <small class="muted">${fmtS(Math.min(lb[n], LB_PER))}</small></button>`).join('')}</div></div>`
         : `<div class="row"><div class="grow"><div class="muted small">${day === weekday() ? 'Today’s shape' : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day] + '’s shape'}</div><h2>${t.name}</h2></div></div>`}
       <div style="position:relative"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${L ? 'Long bow' : 'Dynamic shape ' + esc(t.shape)}"><line x1="20" x2="${W - 20}" y1="${mid}" y2="${mid}" stroke="var(--line)" stroke-width="2"/>
@@ -496,7 +496,7 @@ function mountTone(el, st) {
         <span class="grow"></span><span id="tn-score" style="font-weight:600"></span><button class="ghost" id="tn-cal-b">${s.toneRange ? 'Clear range' : 'Set range'}</button></div>
         <div id="tn-mic"></div>
         <div class="muted small">${s.toneRange ? 'Scale fixed from your softest and loudest notes.' : s.toneAuto != null ? 'The scale is set by your loudest recent playing and stays put during each bow. For a completely fixed scale, tap Set range.' : 'The first bow sets the scale; after that it stays put during each bow. For a fixed scale, tap Set range.'} ${L ? 'Each bow is measured from when the sound starts until it stops.' : 'Leave a short break between bows so the end of one isn’t counted in the next. With the metronome on, each bow starts on the beat and is followed by one beat’s rest.'}</div>`
-      : L ? '' : `<div style="font-size:20px;font-weight:600;letter-spacing:.02em">${esc(t.shape)}</div><p class="muted" style="margin:6px 0 0">${esc(t.how)} Both down-bow and up-bow, about a minute per string, then switch to Long bows.</p>`}`;
+      : L ? '' : `<div style="font-size:20px;font-weight:600;letter-spacing:.02em">${esc(t.shape)}</div><p class="muted" style="margin:6px 0 0">${esc(t.how)} Both down-bow and up-bow, about a minute per string.</p>`}`;
     $('#tn-mode', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; dy.toneMode = b.dataset.v; save(); reset(); draw(); };
     if (!L) {
       $('#tn-prev', el).onclick = () => { day = (day + 6) % 7; reset(); draw(); };
@@ -511,14 +511,17 @@ function mountTone(el, st) {
   };
   draw();
   window.__tone = () => ({ bow, prev, rest, score, peak, lvl });
-  // long bows: count time on the current string (time sounding when Live is on, otherwise time on this view)
-  const addTime = sec => {
-    const lb = dy.longBows, n = STR[lb.i], before = lb[n];
+  // long bows: count time per string. With Live on, the string comes from the pitch you play (the open strings, or
+  // the string a stopped note would normally be played on in 1st position) and each bow's time goes to that string.
+  // With Live off, tap the string and the time on this view is counted.
+  const stringOf = m => m == null ? null : m < 61.5 ? 0 : m < 68.5 ? 1 : m < 75.5 ? 2 : 3;
+  const addTime = (sec, i = dy.longBows.i) => {
+    const lb = dy.longBows, n = STR[i], before = lb[n];
     lb[n] = Math.min(LB_PER, lb[n] + sec);
     if (before < LB_PER && lb[n] >= LB_PER) {
-      const nx = STR.findIndex((m, i) => i > lb.i && lb[m] < LB_PER);
-      if (nx >= 0) { lb.i = nx; toast(`${n} string done. Next: ${STR[nx]}`); } else toast('Long bows done on all four strings');
-      save(); reset(); draw();
+      const left = STR.filter(m => lb[m] < LB_PER);
+      if (left.length) { toast(`${n} string done. Still to do: ${left.join(', ')}`); if (!s.toneLive) { lb.i = STR.indexOf(left[0]); } save(); draw(); }
+      else { toast('Long bows done on all four strings: on to Shapes'); dy.toneMode = 'shapes'; save(); reset(); draw(); }
     }
   };
   const wallT = setInterval(() => { if (long() && !s.toneLive && !document.hidden) { wall++; addTime(1); if (wall % 5 === 0) save(); } }, 1000);
@@ -548,8 +551,8 @@ function mountTone(el, st) {
       if (!sounding) { quietSince = quietSince || now; if (bow && now - quietSince > 300) { finishLong(); bow = null; rest = { since: now, quiet: true }; } }
       else {
         quietSince = 0;
-        if (!bow && (!rest || now - rest.since > 600)) { bow = { start: t, pts: [], range: rangeNow() }; rest = null; }
-        if (bow && lastT != null) addTime(Math.min(0.1, Math.max(0, t - lastT)));
+        if (!bow && (!rest || now - rest.since > 600)) { bow = { start: t, pts: [], range: rangeNow(), midis: [] }; rest = null; }
+        if (bow && ev.midi != null) { bow.midis.push(ev.midi); const r = bow.midis.slice(-30).sort((a, b) => a - b), si = stringOf(r[r.length >> 1]); if (si != null && si !== dy.longBows.i) { dy.longBows.i = si; lastStrDraw = 0; } }
       }
       if (bow) { const x = (t - bow.start) / dur; if (x <= 1) bow.pts.push({ x, db: lvl }); else { finishLong(); bow = null; rest = { since: now, quiet: false }; } }
       return;
@@ -615,11 +618,22 @@ function mountTone(el, st) {
   function finishLong() {
     if (!bow || bow.pts.length < 20) return;
     const secs = bow.pts[bow.pts.length - 1].x * LB_SEC;
+    // steadiness, ignoring the first and last half-second. Small swells and the natural ring of the instrument
+    // (within 2 dB of the bow's median) cost nothing; beyond that the cost grows with the square of the distance,
+    // so a sound that sags or cuts out costs far more than one that breathes. Dips count in full, bulges half.
     const core = bow.pts.filter(p => p.x * LB_SEC > 0.5 && p.x * LB_SEC < secs - 0.5).map(p => p.db);
     let steady = null;
-    if (core.length > 20) { const sorted = core.slice().sort((a, b) => a - b), med = sorted[sorted.length >> 1]; const mad = core.reduce((a, d) => a + Math.abs(d - med), 0) / core.length; steady = Math.round(clamp(1 - (mad - 0.5) / 4, 0, 1) * 100); }
+    if (core.length > 20) {
+      const sorted = core.slice().sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+      const msd = core.reduce((a, d) => { const dev = d - med, x = Math.max(0, Math.min(20, Math.abs(dev)) - 2); return a + x * x * (dev < 0 ? 1 : 0.5); }, 0) / core.length;
+      steady = Math.round(Math.exp(-msd / 12) * 100);
+    }
     score = `${secs >= LB_SEC - 0.3 ? '15 s' : secs.toFixed(1) + ' s'}${steady != null ? ` · ${steady}% steady` : ''}`;
     prev = bow; learn(bow);
+    if (s.toneLive) {   // the bow's time goes to the string it was played on
+      const ms = (bow.midis || []).slice().sort((a, b) => a - b), si = stringOf(ms.length >= 5 ? ms[ms.length >> 1] : null);
+      addTime(secs, si != null ? si : dy.longBows.i);
+    }
   }
   const shape = (b, cls) => {
     const pts = b.pts; if (pts.length < 2) return '';
@@ -631,10 +645,10 @@ function mountTone(el, st) {
     // keep the per-string times current (about once a second)
     if (long() && performance.now() - lastStrDraw > 1000) {
       lastStrDraw = performance.now();
-      $$('#tn-str button', el).forEach((b, i) => { const n = STR[i], v = dy.longBows[n]; b.innerHTML = `${v >= LB_PER ? '✓ ' : ''}${n} <small class="muted">${fmtS(Math.min(v, LB_PER))}</small>`; });
+      $$('#tn-str button', el).forEach((b, i) => { const n = STR[i], v = dy.longBows[n]; b.classList.toggle('on', i === dy.longBows.i); b.innerHTML = `${v >= LB_PER ? '✓ ' : ''}${n} <small class="muted">${fmtS(Math.min(v, LB_PER))}</small>`; });
     }
-    // four minutes into the step, suggest moving on to long bows (once a day)
-    if (!long() && !dy.lbHint && elapsed(st) >= 240) { dy.lbHint = true; save(); toast('Four minutes in: time for Long bows'); }
+    // four minutes into the step, suggest moving on to shapes if long bows aren't finished (once a day)
+    if (long() && !dy.lbHint && elapsed(st) >= 240) { dy.lbHint = true; save(); toast('Four minutes in: time for Shapes'); }
     const g = $('#tn-g', el); if (!g || !s.toneLive) return;
     const cal = $('#tn-cal', el);
     if (cal) { cal.hidden = !calib; if (calib) cal.textContent = (calib.phase === 'soft' ? 'Play your softest steady note… ' : 'Now your loudest… ') + Math.max(0, Math.ceil((calib.until - performance.now()) / 1000)); }
