@@ -247,6 +247,7 @@
       for (let i = 0; i < W; i++) { const x = buf[i] - buf[i + tau]; s += x * x; }
       d[tau] = s;
     }
+    const raw = d.slice();   // plain difference, kept for the octave check
     // cumulative mean normalised difference
     let run = 0; d[0] = 1;
     for (let tau = 1; tau <= tauMax; tau++) { run += d[tau]; d[tau] = run ? d[tau] * tau / run : 1; }
@@ -258,16 +259,27 @@
       }
     }
     if (tau < 0) return null;
-    const a = d[tau - 1], b = d[tau], cc = d[tau + 1] !== undefined ? d[tau + 1] : b;
-    const den = a - 2 * b + cc;
-    const shift = den ? 0.5 * (a - cc) / den : 0;
-    return { freq: sr / (tau + shift), clarity: 1 - b };
+    // Octave candidate. A tone whose odd harmonics are weak (common on the violin) looks almost periodic at half its
+    // true period, so the detector can lock on an octave too high. From one snapshot that can't be told apart from a
+    // real note with the octave below ringing (an open string, the drone), so the dip an octave down is only
+    // reported here; the caller decides using what it expects to hear.
+    const dipNear = c => { let best = -1; for (let t = Math.max(tauMin, c - 4); t <= Math.min(tauMax - 1, c + 4); t++) if (best < 0 || d[t] < d[best]) best = t; return best; };
+    let sub = null;
+    // depth of the plain difference at a dip, interpolated between samples so short periods aren't penalised for
+    // falling between two sample positions
+    const rawMin = t => { const a = raw[t - 1], b = raw[t], cc = raw[t + 1], den = a - 2 * b + cc; return den > 0 ? Math.max(0, b - (a - cc) * (a - cc) / (8 * den)) : b; };
+    if (2 * tau + 4 < tauMax) { const t2 = dipNear(2 * tau); if (t2 > 0) sub = { tau: t2, d: d[t2], r: rawMin(t2) / Math.max(1e-12, rawMin(tau)) }; }
+    const interp = t => { const a = d[t - 1], b = d[t], cc = d[t + 1] !== undefined ? d[t + 1] : b, den = a - 2 * b + cc; return t + (den ? 0.5 * (a - cc) / den : 0); };
+    return {
+      freq: sr / interp(tau), clarity: 1 - d[tau], d: d[tau],
+      sub: sub ? { freq: sr / interp(sub.tau), clarity: 1 - sub.d, ratio: sub.r } : null
+    };
   }
 
   const Mic = {
     stream: null, src: null, analyser: null, hf: null, buf: null, hbuf: null, listeners: new Set(), running: false, _raf: 0,
     recorder: null, chunks: [], lastPitch: null,
-    aec: false, gate: true,
+    aec: false, gate: true, expect: null, _stable: null, _hist: [],
     // how long after a click is scheduled it reaches the analyser (output + input latency); learnt from the clicks themselves
     lags: [], clickLag: null, _hfHist: [],
     async restart(aec) { this.aec = !!aec; if (this.running) { this.stop(); await this.start(); } },
@@ -276,7 +288,7 @@
       const c = getCtx();
       this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: this.aec, noiseSuppression: false, autoGainControl: false } });
       this.src = c.createMediaStreamSource(this.stream);
-      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 150;
+      const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 110;   // low enough to keep the G string's fundamental strong
       this.analyser = c.createAnalyser(); this.analyser.fftSize = 2048;
       this.src.connect(hp); hp.connect(this.analyser);
       // a high band (above most violin energy) to spot metronome ticks arriving at the mic
@@ -346,10 +358,30 @@
       const gated = !Metro.muted && this._clicked(now);
       let midi = null, freq = null, clarity = 0;
       if (rms > 0.006 && !gated) {
-        const r = yin(this.buf, ctx.sampleRate, 170, 3200, 0.15);
+        const r = yin(this.buf, ctx.sampleRate, 170, 3200, 0.1);   // 0.1: the usual YIN threshold; higher locks onto octaves more often
         if (r) clarity = r.clarity;
-        if (r && r.clarity > 0.8) { freq = r.freq; midi = 69 + 12 * Math.log2(freq / aRef); }
+        if (r && r.clarity > 0.8) {
+          freq = r.freq; midi = 69 + 12 * Math.log2(freq / aRef);
+          // Unclear cases: if the note an octave down is what we expect (the play-along's current note) or what
+          // was just sounding, and its dip is nearly as deep, take the lower octave. A real leap up an octave has an
+          // equally deep dip only at its own period, so it isn't folded unless the context says otherwise.
+          if (r.sub && r.sub.clarity > 0.8) {
+            const low = midi - 12, near = m => m != null && Math.abs(low - m) < 0.7;
+            // the play-along knows the note due now: an octave above it is the detector, not the player
+            let fold = near(this.expect) && r.sub.ratio < 1;
+            // a note that flips up an octave mid-note for a moment is the detector too; a real leap up an octave
+            // that lasts more than 0.15 s is let through
+            if (!fold && near(this._stable) && r.sub.ratio < 0.3) { this._upSince = this._upSince || now; fold = now - this._upSince < 0.15; }
+            else if (!near(this._stable)) this._upSince = 0;
+            if (fold) { freq = r.sub.freq; midi = low; }
+          }
+        }
       }
+      // the pitch held over the last ~0.2 s (median), for the octave check above
+      this._hist = (this._hist || []).filter(h => now - h.t < 0.2);
+      if (midi != null) this._hist.push({ t: now, m: midi });
+      if (this._hist.length >= 6) { const ms = this._hist.map(h => h.m).sort((a, b) => a - b); this._stable = ms[ms.length >> 1]; }
+      else if (!this._hist.length) this._stable = null;
       const ev = { t: now, midi, freq, rms, clarity, gated };
       this.lastPitch = ev;
       this.listeners.forEach(fn => fn(ev));

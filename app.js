@@ -1272,7 +1272,7 @@ function mountScalesStep(el, ctx, st) {
     if (metroOwner === st.id) A.Metro.stop();
     const p = $('#p-metro'); if (p && p._redraw) p._redraw();
     if (!keepMarks) run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none'); e.style.color = ''; });
-    paGuide = null; run = null;
+    paGuide = null; run = null; A.Mic.expect = null;
   };
   cleanup.push(() => stopRun(true));
   const draw = () => {
@@ -1348,6 +1348,8 @@ function mountScalesStep(el, ctx, st) {
       if (vis < t0) { res.textContent = 'Count-in… ' + (count - Math.floor((t0 - vis) / beat)); res.classList.add('countin'); }
       else res.classList.remove('countin');
       let cur = -1; for (let i = 0; i < times.length; i++) if (times[i] <= vis) cur = i;
+      // tell the pitch detector which note is due at the mic now (it uses this to rule out octave slips)
+      { let k = -1; for (let i = 0; i < times.length; i++) if (times[i] + lag - 0.08 <= now) k = i; A.Mic.expect = k >= 0 && now < endT + lag ? D.notes[k].midi : null; }
       if (vis > endT) cur = -1;
       if (cur !== run.cur) { if (run.els[run.cur]) run.els[run.cur].classList.remove('pa-cur'); if (run.els[cur]) run.els[cur].classList.add('pa-cur'); run.cur = cur; if (cur >= 0) res.textContent = `Note ${cur + 1} of ${times.length}`; }
       // mark each note once its listening window has passed: the middle of the note, shifted by the click-to-mic delay
@@ -1359,7 +1361,7 @@ function mountScalesStep(el, ctx, st) {
         const med = arr => { const s2 = arr.slice().sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : null; };
         const sounding = win.filter(d => d.rms > 0.006);
         let k = 'none', dev = null;
-        if (A.Mic.running && got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[i].midi, info, J)) * 100; k = Math.abs(dev) > 50 ? 'bad' : devColor(dev); }
+        if (A.Mic.running && got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[i].midi, info, J)) * 100; if (Math.abs(dev - 1200) < 60) dev -= 1200; k = Math.abs(dev) > 50 ? 'bad' : devColor(dev); }
         const clar = med(sounding.map(d => d.clarity || 0)), db = sounding.length ? 20 * Math.log10(med(sounding.map(d => d.rms)) + 1e-9) : null;
         run.marks.push({ k, dev, clar, db });
         if (paGuide && paGuide.notes[i]) paGuide.notes[i].dev = Math.abs(dev) > 50 ? 99 : dev, paGuide.notes[i].marked = true;
