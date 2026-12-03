@@ -973,7 +973,7 @@ function nearest(p, info, just) {
 }
 // categories (for counting): in tune up to 12¢, a little off up to 25¢, out beyond
 const devColor = d => { const a = Math.abs(d); return a < 12.5 ? 'good' : a < 25 ? 'warn' : 'bad'; };
-// Colour for a pitch reading: white (the ink colour) when in tune, shading to orange when sharp and purple when flat,
+// Colour for a pitch reading: white (the ink colour) when in tune, shading to red when sharp and purple when flat,
 // at full strength by 30¢. Past 50¢ the reading is nearer the next semitone, so it switches sides. Mixed in OKLab so
 // the in-between shades stay clean.
 const rgbOf = c => (c.match(/[\d.]+/g) || [0, 0, 0]).slice(0, 3).map(Number);
@@ -992,9 +992,9 @@ let gradCache = null;
 // d: cents from the target. 99 or more marks a wrong note (shown in red).
 function devShade(d, col) {
   if (Math.abs(d) >= 99) return col.bad;
-  const key = col.ink + col.sharp + col.flat;
+  const key = col.ink + col.bad + col.flat;
   if (!gradCache || gradCache.key !== key) {
-    const W0 = oklab(rgbOf(col.ink)), Sh = oklab(rgbOf(col.sharp)), Fl = oklab(rgbOf(col.flat));
+    const W0 = oklab(rgbOf(col.ink)), Sh = oklab(rgbOf(col.bad)), Fl = oklab(rgbOf(col.flat));
     const mix = (A, B, t) => A.map((v, i) => v + (B[i] - v) * t);
     const mk = C => { const t = []; for (let c = 0; c <= 100; c++) { const x = c / 2, [r, g, b] = fromOklab(mix(W0, C, clamp((x - 3) / 27, 0, 1))); t.push(`rgb(${r},${g},${b})`); } return t; };
     gradCache = { key, sharp: mk(Sh), flat: mk(Fl) };   // half-cent steps, 0 to 50¢
@@ -1010,6 +1010,29 @@ function colors() {
 }
 function mountTrace(el, o) {
   let review = null, blind = false, audio = null;
+  let spanNow = null;
+  // Where to centre the pitch range. The note you're playing now (and a Check run's target) must be in view; within
+  // that, keep as much of what's on screen as possible in view too, weighting recent notes more, and only move when
+  // that shows clearly more. So a passage that fits stays put instead of following its most common note.
+  const viewCentre = (data, t0, t1, span) => {
+    const pts = []; for (let i = 0; i < data.length; i++) { const d = data[i]; if (d.midi != null && d.t >= t0 && d.t <= t1 && (i & 1)) pts.push(d); }
+    const nowPts = data.filter(d => d.midi != null && d.t > t1 - 0.25 && d.t <= t1).map(d => d.midi).sort((a, b) => a - b);
+    const must = [];
+    if (!review && nowPts.length) must.push(nowPts[nowPts.length >> 1]);
+    if (!review && stepTarget) must.push(stepTarget.tgt);
+    if (!pts.length && !must.length) return null;
+    if (!review && !must.length) return null;   // silence: stay where you are
+    const m = 0.6, lo0 = center == null ? (must[0] != null ? must[0] : pts[0].midi) - span / 2 : center - span / 2;
+    let loMin, loMax;
+    if (must.length) { loMin = Math.max(...must) + m - span; loMax = Math.min(...must) - m; if (loMin > loMax) { loMin = must[0] + m - span; loMax = must[0] - m; } }
+    else { const ms = pts.map(d => d.midi); loMin = Math.min(...ms) - m - span / 2; loMax = Math.max(...ms) + m - span / 2; }
+    const wOf = d => 0.3 + Math.exp((d.t - t1) / 3);
+    let total = 0; pts.forEach(d => { total += wOf(d); });
+    const score = lo => { let v = 0; for (const d of pts) if (d.midi >= lo + 0.3 && d.midi <= lo + span - 0.3) v += wOf(d); return (total ? v / total : 0) - 0.03 * Math.abs(lo - lo0); };
+    let best = clamp(lo0, loMin, loMax), bs = score(best);
+    for (let lo = loMin; lo <= loMax + 1e-6; lo += 0.2) { const sc2 = score(lo); if (sc2 > bs + 1e-6) { bs = sc2; best = lo; } }
+    return best + span / 2;
+  };
   // tapping the trace while it shows your last run goes back to live
   el.addEventListener('click', e => { if (e.target.tagName === 'CANVAS' && paGuide && paGuide.done) paGuide = null; });
   const tun = () => TUNINGS[state.settings.traceTuning] ? state.settings.traceTuning : 'just';
@@ -1130,14 +1153,23 @@ function mountTrace(el, o) {
       return;
     }
     const L = o.lanes(), info = laneInfo(L.tonic, L.mode), J = tuneTable();
-    const recent = data.filter(d => d.midi != null && d.t > tEnd - (review ? win : 1.5) && d.t <= tEnd).map(d => d.midi).sort((a, b) => a - b);
-    let want = recent.length ? recent[recent.length >> 1] : (center == null ? 67 : center);
+    let span = H < 260 ? 7 : H < 360 ? 9 : 13;
     if (G) {   // follow the music: centre on the notes due around now
       const near = G.notes.filter(n => n.t1 + lag > now - 0.6 && n.t0 + lag < now + 1.2);
-      if (near.length) want = near.reduce((a, n) => a + n.tgt, 0) / near.length;
+      const want = near.length ? near.reduce((a, n) => a + n.tgt, 0) / near.length : (center == null ? 67 : center);
+      center = center == null ? want : center + (want - center) * 0.08;
+    } else {
+      // zoom out a little (up to a third more range) when that lets the whole passage on screen fit
+      const vis = data.filter(d => d.midi != null && d.t >= tStart && d.t <= tEnd).map(d => d.midi).sort((a, b) => a - b);
+      const need = vis.length > 10 ? vis[Math.floor(vis.length * 0.98)] - vis[Math.floor(vis.length * 0.02)] + 1.4 : 0;
+      const wantSpan = clamp(need, span, span * 1.35);
+      spanNow = spanNow == null ? wantSpan : spanNow + (wantSpan - spanNow) * 0.05;
+      span = spanNow;
+      const want = viewCentre(data, tStart, tEnd, span);
+      if (want != null) center = center == null ? want : center + (want - center) * 0.12;
+      else if (center == null) center = 67;
     }
-    center = center == null ? want : center + (want - center) * 0.08;
-    let span = H < 260 ? 7 : H < 360 ? 9 : 13, lo = center - span / 2, hi = center + span / 2;
+    let lo = center - span / 2, hi = center + span / 2;
     if (look) { const ts = G.notes.map(n => n.tgt); lo = Math.min(...ts) - 1; hi = Math.max(...ts) + 1; span = hi - lo; }
     const y = m => H - (m - lo) / (hi - lo) * H;
     for (let m = Math.floor(lo); m <= Math.ceil(hi); m++) {
@@ -1147,6 +1179,11 @@ function mountTrace(el, o) {
       else { g.strokeStyle = col.line; g.lineWidth = 1; g.setLineDash([3, 5]); }
       g.beginPath(); g.moveTo(0, ty); g.lineTo(W - 56, ty); g.stroke(); g.setLineDash([]);
       if (inS || L.mode === 'chromatic') { g.fillStyle = deg === 0 ? col.acc : col.mute; g.fillText(info.name(((m % 12) + 12) % 12) + (Math.floor(m / 12) - 1), W - 50, ty); }
+    }
+    if (stepTarget && !G && !look) {   // a Check run or exercise: the note to hold, with its ±8¢ band
+      const a2 = y(stepTarget.tgt + stepTarget.gate / 100), b2 = y(stepTarget.tgt - stepTarget.gate / 100);
+      g.fillStyle = col.acc; g.globalAlpha = 0.18; g.fillRect(0, a2, W - 56, Math.max(3, b2 - a2)); g.globalAlpha = 0.9;
+      g.strokeStyle = col.acc; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, y(stepTarget.tgt)); g.lineTo(W - 56, y(stepTarget.tgt)); g.stroke(); g.globalAlpha = 1;
     }
     if (G) {
       // target notes as bars at their pitch and time; coloured by how close you were once they've been marked
@@ -1361,7 +1398,8 @@ function drawSpots(box, D, spots, onPick) {
 }
 
 /* ---- the scales step: today's list, the stave, Check runs, play-along, and phrase exercises ---- */
-let traceHush = false;   // while a run is on (with "listen first"), the trace hides your pitch until it ends
+let traceHush = false;   // while a timed run is on (with "listen first"), the trace hides your pitch until it ends
+let stepTarget = null;   // during a Check run or exercise: { tgt, gate } for the note to hold, drawn on the trace
 function mountScalesStep(el, ctx, st) {
   let opts = false, run = null;
   const P = state.play;
@@ -1371,7 +1409,7 @@ function mountScalesStep(el, ctx, st) {
   const tempoOf = t => P.tempo[t] || 60, targetOf2 = t => P.target[t] || 80;
   const npbOf = t => S.TYPES[t].chord ? 1 : 2;   // arpeggios in crotchets, scales in quavers
   const stopRun = (keepMarks, keepLook) => {
-    traceHush = false; el.classList.remove('running');
+    traceHush = false; stepTarget = null; el.classList.remove('running'); A.Mic.expect = null;
     if (!keepLook && paGuide) paGuide = null;
     if (!run) return;
     cancelAnimationFrame(run.raf);
@@ -1476,12 +1514,12 @@ function mountScalesStep(el, ctx, st) {
     const fresh = () => idx.map(() => ({ land: null, settle: null, passed: false }));
     let marks = fresh(), p = 0, arr = null, streak = 0, rounds = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null;
     run = { els, raf: 0 };
-    el.classList.add('running'); traceHush = LF(); paGuide = null;
+    el.classList.add('running'); traceHush = false; paGuide = null;   // these are for listening and adjusting: the trace stays fully on
     els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
     setGo(true);
     const res = $('#pa-res', el);
     const clearFrom = k => { for (let q = k; q < N; q++) { marks[q] = { land: null, settle: null, passed: false }; const e = els[idx[q]]; if (e) { e.classList.remove('pa-cur', 'pa-pass'); e.style.color = ''; } } };
-    const setCur = () => { els.forEach(e => e.classList.remove('pa-cur')); const e = els[idx[p]]; if (e) e.classList.add('pa-cur'); A.Mic.expect = D.notes[idx[p]].midi; arr = null; };
+    const setCur = () => { els.forEach(e => e.classList.remove('pa-cur')); const e = els[idx[p]]; if (e) e.classList.add('pa-cur'); A.Mic.expect = D.notes[idx[p]].midi; arr = null; stepTarget = { tgt: tg(p), gate: gate(p) }; };
     setCur();
     const label = { check: 'Check run', step: 'Step through', drill: 'Landing drill' }[cfg.kind];
     const say = html => { if (html !== lastTxt) { res.innerHTML = html; lastTxt = html; bindRes(); } };
@@ -1654,11 +1692,14 @@ function mountScalesStep(el, ctx, st) {
     const startOf = k => { while (repStart.length <= k) { const prev = repStart[repStart.length - 1] + idx.length * u + beat; repStart.push(grid0 + Math.ceil((prev - grid0) / beat - 1e-6) * beat); } return repStart[k]; };
     const { info, J } = tuning(), col = colors(), els = noteEls();
     run = { els, raf: 0, timed: true };
-    el.classList.add('running'); traceHush = LF(); paGuide = null;
+    el.classList.add('running'); traceHush = false;
+    // the trace shows the notes of this repeat and the next, and your pitch, all the time
+    const guide = () => { const notes = []; for (const k of [rep, rep + 1]) { const R = startOf(k); idx.forEach((ix, q) => notes.push({ t0: R + q * u, t1: R + (q + 1) * u, tgt: targetOf(D.notes[ix].midi, info, J), m: D.notes[ix].midi, dev: null, rep: k, q })); } paGuide = { notes, start: grid0, end: startOf(rep + 1) + idx.length * u, info, hush: false }; };
     els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
     setGo(true);
     const res = $('#pa-res', el);
     let rep = 0, marks = [], streak = 0, curEl = null;
+    guide();
     const loop = () => {
       if (!run) return;
       run.raf = requestAnimationFrame(loop);
@@ -1675,12 +1716,13 @@ function mountScalesStep(el, ctx, st) {
         const got = live.filter(d => d.t >= ta && d.t <= tb && d.midi != null).map(d => d.midi).sort((x, y) => x - y);
         let dev = null; if (got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[idx[k]].midi, info, J)) * 100; if (Math.abs(dev - 1200) < 60) dev -= 1200; }
         marks.push(dev);
+        const gn = paGuide && paGuide.notes.find(x => x.rep === rep && x.q === k); if (gn && dev != null) { gn.dev = Math.abs(dev) > 50 ? 99 : dev; gn.marked = true; }
       }
       if (marks.length === idx.length) {
         // end of a repeat: show how it went, then count it
         marks.forEach((dv, k) => { const x = els[idx[k]]; if (x) x.style.color = dv == null ? '' : devShade(Math.abs(dv) > 50 ? 99 : dv, col); });
         const clean = marks.every(dv => dv != null && Math.abs(dv) < 12.5);
-        streak = clean ? streak + 1 : 0; marks = []; rep++;
+        streak = clean ? streak + 1 : 0; marks = []; rep++; guide();
         if (streak >= 3) {
           stopRun(true);
           if (bpm >= goal) { setGo(false); res.innerHTML = `Phrase secure at ♩ ${bpm} ✓`; toast('Phrase secure at your tempo'); return; }
