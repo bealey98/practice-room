@@ -61,14 +61,16 @@ const DEFAULT_SCALE_LIST = [
   { type: 'natural', oct: 2, on: false }, { type: 'chromatic', oct: 1, on: false }
 ];
 // by Date.getDay(): 0 = Sunday. pts = loudness envelope 0..1 across one bow
+// Shapes stay between 30% and full volume: quieter than that isn't usable tone in a piece. Changes of level are
+// slopes rather than instant steps, leaving a moment for the instrument's ring to die away.
 const TONE = [
-  { name: 'The Hourglass', shape: 'f > pp < f', how: 'Start full, hollow the middle of the stroke to a whisper, then bloom again into the turn.', pts: [[0, .85], [.5, .08], [1, .85]] },
-  { name: 'The Diamond', shape: 'pp < ff > pp', how: 'Swell by speeding the bow and drifting toward the bridge; taper by lightening and drifting toward the fingerboard.', pts: [[0, .08], [.5, 1], [1, .08]] },
-  { name: 'The Ramp', shape: 'pp < ff', how: 'Start near the fingerboard with a slow bow; add weight and speed while moving toward the bridge.', pts: [[0, .06], [.55, .4], [1, 1]] },
-  { name: 'The Bell', shape: 'ff > pp', how: 'A clean, ringing attack with no crunch: release weight at once, then lift gradually into silence.', pts: [[0, 1], [.12, .7], [.5, .25], [1, .03]] },
-  { name: 'The Organ Tone', shape: 'mf = mf', how: 'Transfer weight into the index finger toward the tip and lighten at the frog, so the volume never sags or bulges.', pts: [[0, .55], [1, .55]] },
-  { name: 'The Wave', shape: 'p < f > p < f > p', how: 'Two blooms in one 8-beat bow, using small wrist and finger pulses rather than the arm.', pts: [[0, .15], [.25, .85], [.5, .15], [.75, .85], [1, .15]] },
-  { name: 'The Terrace', shape: 'ff | pp', how: 'An instant step at the bow’s midpoint: drop the weight and move toward the fingerboard without stopping the hair.', pts: [[0, .95], [.5, .95], [.5, .14], [1, .14]] }
+  { name: 'The Hourglass', shape: 'f > p < f', how: 'Start full, hollow the middle of the stroke to a soft but still singing tone, then bloom again into the turn.', pts: [[0, .9], [.5, .3], [1, .9]] },
+  { name: 'The Diamond', shape: 'p < ff > p', how: 'Swell by speeding the bow and drifting toward the bridge; taper by lightening and drifting toward the fingerboard.', pts: [[0, .3], [.5, 1], [1, .3]] },
+  { name: 'The Ramp', shape: 'p < ff', how: 'Start near the fingerboard with a slow bow; add weight and speed while moving toward the bridge, saving the most for the end.', pts: [[0, .3], [.55, .55], [1, 1]] },
+  { name: 'The Bell', shape: 'ff > p', how: 'A clean, ringing attack with no crunch: release weight straight after it, then let the tone settle to a soft, even finish.', pts: [[0, 1], [.12, .8], [.5, .5], [1, .3]] },
+  { name: 'The Fortepiano', shape: 'fp < f', how: 'Bite at the start with weight, release it at once without slowing the bow, then grow steadily back to forte.', pts: [[0, 1], [.06, 1], [.16, .35], [.45, .38], [1, .85]] },
+  { name: 'The Wave', shape: 'p < f > p < f > p', how: 'Two blooms in one bow, using small wrist and finger pulses rather than the arm.', pts: [[0, .35], [.25, .9], [.5, .35], [.75, .9], [1, .35]] },
+  { name: 'The Terrace', shape: 'ff > p', how: 'Hold forte to the middle, then step down over a moment (lighten and move toward the fingerboard, letting the ring fade) and hold piano evenly to the end.', pts: [[0, .95], [.44, .95], [.56, .35], [1, .35]] }
 ];
 const MAJ_KEYS = ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'F', 'Bb', 'Eb', 'Ab', 'Db', 'Gb'];
 const MIN_KEYS = ['A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'D', 'G', 'C', 'F', 'Bb', 'Eb'];
@@ -456,7 +458,7 @@ function mountTone(el, st) {
   const STR = ['G', 'D', 'A', 'E'], LB_SEC = 15, LB_PER = 60;
   let day = weekday(), raf = 0, wall = 0, lastStrDraw = 0;
   // live state
-  let lvl = null, peak = -30, bow = null, prev = null, score = null, quietSince = 0, calib = null, lastN = -1, rest = null, lastQuiet = 0;
+  let lvl = null, peak = -30, bow = null, prev = null, score = null, quietSince = 0, calib = null, lastN = -1, rest = null, lastQuiet = 0, curStr = null; const recentM = [];
   const W = 600, H = 170, mid = H / 2, amp = mid - 12, X = x => 20 + x * (W - 40);
   const bpm = () => state.tempo[st.id] || 60;
   const long = () => dy.toneMode === 'long';
@@ -543,6 +545,11 @@ function mountTone(el, st) {
     }
     // map loudness to 0..1: calibrated range, or a 30 dB window under the recent peak
     peak = Math.max(lvl, peak - 0.012);
+    if (ev.midi != null) {
+      recentM.push(ev.midi); if (recentM.length > 30) recentM.shift();
+      if (recentM.length >= 10) { const r = recentM.slice().sort((a, b) => a - b), si = stringOf(r[r.length >> 1]); if (si != null) curStr = si; }
+      if (bow && bow.midis) bow.midis.push(ev.midi);
+    }
     const v = vOf(lvl), sounding = v >= 0.04;
     const t = ev.t, dur = bowDur();
     const lastT = lastEvT; lastEvT = t;
@@ -552,7 +559,7 @@ function mountTone(el, st) {
       else {
         quietSince = 0;
         if (!bow && (!rest || now - rest.since > 600)) { bow = { start: t, pts: [], range: rangeNow(), midis: [] }; rest = null; }
-        if (bow && ev.midi != null) { bow.midis.push(ev.midi); const r = bow.midis.slice(-30).sort((a, b) => a - b), si = stringOf(r[r.length >> 1]); if (si != null && si !== dy.longBows.i) { dy.longBows.i = si; lastStrDraw = 0; } }
+        if (bow && curStr != null && curStr !== dy.longBows.i) { dy.longBows.i = curStr; lastStrDraw = 0; }
       }
       if (bow) { const x = (t - bow.start) / dur; if (x <= 1) bow.pts.push({ x, db: lvl }); else { finishLong(); bow = null; rest = { since: now, quiet: false }; } }
       return;
@@ -563,7 +570,7 @@ function mountTone(el, st) {
       const lb = A.Metro.beatLog.filter(b => b.t <= t).pop(), cyc = s.toneBeats + 1;
       if (lb && lb.n !== lastN) {
         lastN = lb.n;
-        if (lb.n % cyc === 0) { if (bow && bow.pts.length > 10) finish(); bow = { start: lb.t, pts: [], range: rangeNow() }; rest = null; }
+        if (lb.n % cyc === 0) { if (bow && bow.pts.length > 10) finish(); bow = { start: lb.t, pts: [], range: rangeNow(), midis: [] }; rest = null; }
         else if (lb.n % cyc === s.toneBeats) { if (bow) finish(); bow = null; rest = { since: now, beat: true }; }
       }
     } else {
@@ -575,7 +582,7 @@ function mountTone(el, st) {
       } else {
         quietSince = 0;
         // after a bow, wait for a break in the sound (or 2 s of continuous sound) so its tail isn't counted in the next one
-        if (!bow && (!rest || lastQuiet >= rest.since - 1000 || now - rest.since > 2000)) { bow = { start: t, pts: [], range: rangeNow() }; rest = null; }
+        if (!bow && (!rest || lastQuiet >= rest.since - 1000 || now - rest.since > 2000)) { bow = { start: t, pts: [], range: rangeNow(), midis: [] }; rest = null; }
       }
       if (bow && t - bow.start >= dur) { finish(); bow = null; rest = { since: now }; }
     }
@@ -587,17 +594,30 @@ function mountTone(el, st) {
   // (kept between sessions) and uses a 30 dB window under it. Each bow keeps the scale it started with, so a
   // crescendo doesn't make the picture shrink as it goes; if you play louder than before, the bow just reaches the top
   // and the scale widens for the next bow. Only the very first bow, with nothing learned yet, follows the live peak.
+  // Each string sounds louder or quieter at the mic, so the remembered top is kept per string (the string comes from
+  // the pitch you're playing), falling back to an overall one for a string not heard yet.
+  function topNow() {
+    const per = s.toneAutoStr || {};
+    return curStr != null && per[curStr] != null ? per[curStr] : s.toneAuto;
+  }
   function rangeNow() {
     if (s.toneRange) return { lo: s.toneRange.lo, hi: s.toneRange.hi };
-    if (s.toneAuto) return { lo: s.toneAuto - 30, hi: s.toneAuto };
+    const top = topNow();
+    if (top != null) return { lo: top - 30, hi: top };
     return null;
   }
   function vOf(db, r) { r = r || rangeNow() || { lo: peak - 30, hi: peak }; return clamp((db - r.lo) / Math.max(6, r.hi - r.lo), 0, 1); }
-  function learn(b) {   // after each bow: widen at once if you played louder, otherwise ease down slowly (0.5 dB a bow)
+  // After each bow, move the remembered top toward how loud that bow got: most of the way if it was louder (so it
+  // doesn't sit pinned at the top), a quarter of the way if it was quieter, so a quiet string or a soft day settles
+  // in over a few bows without the scale jumping. Per string, plus an overall one.
+  function learn(b) {
     if (s.toneRange || !b || b.pts.length < 20) return;
     const d = b.pts.map(p => p.db).sort((x, y) => x - y), p95 = d[Math.floor(d.length * 0.95)];
     if (p95 < -70) return;
-    s.toneAuto = s.toneAuto == null ? p95 : p95 > s.toneAuto ? p95 : Math.max(p95, s.toneAuto - 0.5);
+    const ease = (old) => old == null ? p95 : old + (p95 - old) * (p95 > old ? 0.6 : 0.25);
+    const ms = (b.midis || []).slice().sort((x, y) => x - y), si = ms.length >= 5 ? stringOf(ms[ms.length >> 1]) : curStr;
+    if (si != null) { s.toneAutoStr = s.toneAutoStr || {}; s.toneAutoStr[si] = ease(s.toneAutoStr[si] != null ? s.toneAutoStr[si] : s.toneAuto); }
+    s.toneAuto = ease(s.toneAuto);
     save();
   }
   function finish() {
@@ -860,7 +880,7 @@ function mountTuner(el) {
       <text x="${pt(-50, R)[0]}" y="${cy + 26}" font-size="13" fill="var(--flat)" text-anchor="middle">flat</text>
       <text x="${pt(50, R)[0]}" y="${cy + 26}" font-size="13" fill="var(--sharp)" text-anchor="middle">sharp</text></svg>
     <div id="tu-mic"></div>
-    <div class="strings">${['G', 'D', 'A', 'E'].map((s, i) => `<button data-s="${i}" class="${refOn === i ? 'on' : ''}" aria-label="Reference ${s}">${s}</button>`).join('')}</div>
+    <div class="strings">${['G', 'D', 'A', 'E'].map((s, i) => `<button data-s="${i}" class="${refOn === i ? 'on' : ''} ${(state.day.tunedStr || {})[i] ? 'tuned' : ''}" aria-label="Reference ${s}">${s}</button>`).join('')}</div>
     <div class="muted small">Reference tones · A = ${state.settings.aRef} Hz</div></div>`;
   $$('.strings button', el).forEach(b => b.onclick = () => { const i = +b.dataset.s; refTone(refOn === i ? null : i); $$('.strings button', el).forEach(x => x.classList.toggle('on', +x.dataset.s === refOn)); });
   micGate($('#tu-mic', el), () => {});
@@ -904,7 +924,12 @@ function mountTuner(el) {
       $('#tu-cents', el).textContent = good ? 'in tune' : (shown > 0 ? '+' : '−') + Math.abs(shown).toFixed(0) + ' cents';
       $('#tu-cents', el).setAttribute('fill', col);
     }
-    if (good) { inTuneSince = inTuneSince || now; const held = Math.min(1, (now - inTuneSince) / 2500); const g = $('#tu-glow', el); g.setAttribute('opacity', (0.12 + 0.3 * held).toFixed(2)); g.setAttribute('r', (56 + 18 * held).toFixed(1)); }
+    if (good) {
+      inTuneSince = inTuneSince || now; const held = Math.min(1, (now - inTuneSince) / 2500); const g = $('#tu-glow', el); g.setAttribute('opacity', (0.12 + 0.3 * held).toFixed(2)); g.setAttribute('r', (56 + 18 * held).toFixed(1));
+      // an open string held in tune for a second and a half turns its button green for the day
+      const si = [55, 62, 69, 76].indexOf(note);
+      if (si >= 0 && now - inTuneSince > 1500) { const ts = state.day.tunedStr = state.day.tunedStr || {}; if (!ts[si]) { ts[si] = true; save(); const b = $(`.strings button[data-s="${si}"]`, el); if (b) b.classList.add('tuned'); } }
+    }
     else { inTuneSince = 0; $('#tu-glow', el).setAttribute('opacity', 0); }
   });
   cleanup.push(off);
@@ -949,7 +974,7 @@ A.Mic.on(ev => {
   } else bleedOn = false;
   live.push({ t: ev.t, midi: m, rms: ev.rms, clarity: ev.clarity });
   // two seconds of clear playing while the section's timer is paused resumes it (short gaps are allowed)
-  if (m != null && ev.rms > 0.01) { if (!voiced.since || ev.t - voiced.last > 0.3) voiced.since = ev.t; voiced.last = ev.t; if (ev.t - voiced.since > 2 && state.day && !state.day.running) autoResume(); }
+  if (m != null && ev.rms > A.Mic.thresh * 1.6) { if (!voiced.since || ev.t - voiced.last > 0.3) voiced.since = ev.t; voiced.last = ev.t; if (ev.t - voiced.since > 2 && state.day && !state.day.running) autoResume(); }
   while (live.length && ev.t - live[0].t > 60) live.shift();   // a minute: long enough to look back over a whole run
   if (rec) rec.data.push({ t: ev.t - rec.start, midi: m });
 });
@@ -1640,7 +1665,7 @@ function mountScalesStep(el, ctx, st) {
         const win = live.filter(d => d.t >= a && d.t <= b);
         const got = win.filter(d => d.midi != null).map(d => d.midi).sort((x, y) => x - y);
         const med = arr => { const s2 = arr.slice().sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : null; };
-        const sounding = win.filter(d => d.rms > 0.006);
+        const sounding = win.filter(d => d.rms > A.Mic.thresh);
         let k = 'none', dev = null;
         if (A.Mic.running && got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[i].midi, info, J)) * 100; if (Math.abs(dev - 1200) < 60) dev -= 1200; k = Math.abs(dev) > 50 ? 'bad' : devColor(dev); }
         const clar = med(sounding.map(d => d.clarity || 0)), db = sounding.length ? 20 * Math.log10(med(sounding.map(d => d.rms)) + 1e-9) : null;

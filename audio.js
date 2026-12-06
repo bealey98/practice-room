@@ -279,7 +279,7 @@
   const Mic = {
     stream: null, src: null, analyser: null, hf: null, buf: null, hbuf: null, listeners: new Set(), running: false, _raf: 0,
     recorder: null, chunks: [], lastPitch: null,
-    aec: false, gate: true, expect: null, _stable: null, _hist: [],
+    aec: false, gate: true, expect: null, _stable: null, _hist: [], thresh: 0.006, floor: null, _nBuf: [], _nT: 0,
     // how long after a click is scheduled it reaches the analyser (output + input latency); learnt from the clicks themselves
     lags: [], clickLag: null, _hfHist: [],
     async restart(aec) { this.aec = !!aec; if (this.running) { this.stop(); await this.start(); } },
@@ -356,8 +356,15 @@
         this._learn(now);
       }
       const gated = !Metro.muted && this._clicked(now);
+      // Sensitivity follows the room. The quiet level (the 3rd percentile of the last minute, sampled ten times a
+      // second) sets how quiet a sound can be and still be read: 3.5 times that, between 0.0005 and the old fixed
+      // 0.006. So in a quiet room a heavily muted violin still registers, and a noisy room doesn't produce noise.
+      if (now - this._nT > 0.1) {
+        this._nT = now; this._nBuf.push(rms); if (this._nBuf.length > 600) this._nBuf.shift();
+        if (this._nBuf.length >= 20) { const b = this._nBuf.slice().sort((x, y) => x - y); this.floor = b[Math.floor(b.length * 0.03)]; this.thresh = Math.min(0.006, Math.max(0.0005, this.floor * 3.5)); }
+      }
       let midi = null, freq = null, clarity = 0;
-      if (rms > 0.006 && !gated) {
+      if (rms > this.thresh && !gated) {
         const r = yin(this.buf, ctx.sampleRate, 170, 3200, 0.1);   // 0.1: the usual YIN threshold; higher locks onto octaves more often
         if (r) clarity = r.clarity;
         if (r && r.clarity > 0.8) {
