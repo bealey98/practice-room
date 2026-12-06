@@ -1333,16 +1333,114 @@ function gradeRun(marks) {
   const grade = G[g];
   return { score, pitch, tone, grade, held };
 }
+/* Scoring a timed scale run.
+   Notes are matched to the written ones by pitch, in order (a dynamic-programming alignment of every pitch reading
+   to the sequence of notes, allowing a note to be missed), so being late doesn't make later notes "wrong".
+   Four parts, weighted the way exam marking puts them: notes and intonation first, then evenness, then tone and speed.
+   - Pitch (50%): where each note lands (its first part, after the attack). 100% within 5¢, 0 at 30¢; a wrong or
+     missing note scores 0.
+   - Timing (20%): evenness. Each gap between notes against your own typical gap: no loss within about ±10%,
+     nothing left at double or half. A hesitation costs that one gap, not the rest of the scale.
+   - Tone (15%): clarity and evenness of loudness, as before.
+   - Tempo (15%): your typical gap as a speed against the target. Full marks from 97% to 120% of the target, falling
+     to 0 at half speed; well over the target loses a little (rushing).
+   Grades need the overall score and also: Distinction pitch 85+, timing 75+, tone 75+, at least 97% of the target
+   speed and no clear hesitation (a gap of 1.75x or more); Merit pitch 70+, timing 60+ and at least 80% of the target speed; Pass pitch 55+. */
+function scoreScaleRun(frames, T, o) {
+  const N = T.length, F = frames.length;
+  const notes = T.map(() => ({ onset: null, end: null, dev: null, clar: null, db: null, gap: null, frames: 0 }));
+  const res = { notes, heard: 0, pitch: null, timing: null, tone: null, tempo: null, score: 0, grade: 'Fail', held: null, bpm: null, hold: null };
+  if (F < 10) return res;
+  const S = N + 2, back = new Uint8Array(F * S);
+  let prev = new Float64Array(S).fill(1e9); prev[0] = 0;
+  const cost = (m, s) => { if (m == null) return 0.02; if (s === 0 || s === N + 1) return 0.9; const d = m - T[s - 1]; return Math.min(1.5, Math.abs(d), Math.abs(d - 12) + 0.2); };
+  for (let f = 0; f < F; f++) {
+    const cur = new Float64Array(S), mm = frames[f].midi;
+    for (let s = 0; s < S; s++) {
+      let best = prev[s], b = 0;
+      if (s >= 1 && prev[s - 1] + 0.05 < best) { best = prev[s - 1] + 0.05; b = 1; }
+      if (s >= 2 && s <= N && prev[s - 2] + 3 < best) { best = prev[s - 2] + 3; b = 2; }
+      cur[s] = best + cost(mm, s); back[f * S + s] = b;
+    }
+    prev = cur;
+  }
+  let s = prev[N + 1] <= prev[N] ? N + 1 : N, minS = 0;
+  for (let k = 0; k < S; k++) if (prev[k] < prev[minS]) minS = k;
+  if (prev[s] > prev[minS] + 5) s = minS;
+  const st = new Int32Array(F);
+  for (let f = F - 1; f >= 0; f--) { st[f] = s; s -= back[f * S + s]; }
+  const byNote = T.map(() => []);
+  for (let f = 0; f < F; f++) if (st[f] >= 1 && st[f] <= N) byNote[st[f] - 1].push(frames[f]);
+  byNote.forEach((fr, k) => {
+    const v = fr.filter(d => d.midi != null);
+    notes[k].frames = fr.length;
+    if (v.length) { notes[k].onset = v[0].t; notes[k].end = v[v.length - 1].t; }
+  });
+  const med = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : null; };
+  notes.forEach((n, k) => {
+    if (n.onset == null) return;
+    const nextOn = notes.slice(k + 1).find(x => x.onset != null), dur = (nextOn ? nextOn.onset : n.end) - n.onset;
+    const v = byNote[k].filter(d => d.midi != null);
+    let w = v.filter(d => d.t >= n.onset + Math.min(0.06, 0.2 * dur) && d.t <= n.onset + Math.max(0.12, 0.6 * dur));
+    if (w.length < 2) w = v;
+    if (w.length >= 2) {
+      let dv = (med(w.map(d => d.midi)) - T[k]) * 100; if (Math.abs(dv - 1200) < 60) dv -= 1200;
+      n.dev = dv; res.heard++;
+    }
+    const snd = byNote[k].filter(d => d.rms > (A.Mic.thresh || 0.006));
+    if (snd.length) { n.clar = med(snd.map(d => d.clarity || 0)); n.db = 20 * Math.log10(med(snd.map(d => d.rms)) + 1e-9); }
+  });
+  const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  // pitch: a note never found (skipped) counts as wrong
+  const pts = notes.map(n => n.dev != null ? (Math.abs(n.dev) > 50 ? 0 : clamp(1 - (Math.abs(n.dev) - 5) / 25, 0, 1)) : (n.onset == null ? 0 : null)).filter(x => x != null);
+  res.pitch = Math.round(mean(pts) * 100);
+  // timing: gaps between note starts against your own typical gap
+  const gaps = [];
+  for (let k = 1; k < N; k++) if (notes[k].onset != null && notes[k - 1].onset != null) gaps.push({ k, g: notes[k].onset - notes[k - 1].onset });
+  if (gaps.length >= 3) {
+    // your typical gap: the average once hesitations (over 1.6x the median) and the shortest and longest tenth are
+    // left out, so long-short unevenness averages out instead of being mistaken for the pulse
+    const m0 = med(gaps.map(x => x.g)), keep = gaps.map(x => x.g).filter(g => g < 1.6 * m0).sort((a, b) => a - b);
+    const cut = Math.floor(keep.length * 0.1), core = keep.slice(cut, keep.length - cut);
+    const mg = core.length ? core.reduce((a, b) => a + b, 0) / core.length : m0;
+    gaps.forEach(x => { x.ratio = x.g / mg; notes[x.k].gap = Math.round(x.ratio * 100) / 100; });
+    res.timing = Math.round(mean(gaps.map(x => clamp(1 - (Math.abs(Math.log2(x.ratio)) - 0.15) / 0.6, 0, 1))) * 100);
+    res.bpm = Math.round(60 / (mg * o.npb));
+    const r = res.bpm / o.target;
+    res.tempo = Math.round((r >= 0.97 && r <= 1.2 ? 1 : r < 0.97 ? clamp((r - 0.5) / 0.47, 0, 1) : Math.max(0.6, 1 - (r - 1.2) * 1.3)) * 100);
+    const worst = gaps.reduce((a, x) => x.ratio > a.ratio ? x : a, gaps[0]);
+    if (worst.ratio >= 1.6) res.hold = { k: worst.k, ratio: worst.ratio };
+  }
+  // tone: clarity and evenness of loudness
+  const wd = notes.filter(n => n.dev != null && n.db != null);
+  if (wd.length) {
+    const mdb = med(wd.map(n => n.db));
+    res.tone = Math.round(mean(wd.map(n => 0.5 * clamp((n.clar - 0.8) / 0.1, 0, 1) + 0.5 * clamp(1 - (Math.abs(n.db - mdb) - 3) / 6, 0, 1))) * 100);
+  }
+  const parts = [[res.pitch, 0.5], [res.timing, 0.2], [res.tone, 0.15], [res.tempo, 0.15]].filter(p => p[0] != null);
+  const wsum = parts.reduce((a, p) => a + p[1], 0);
+  res.score = Math.round(parts.reduce((a, p) => a + p[0] * p[1], 0) / wsum);
+  const r = res.bpm != null ? res.bpm / o.target : 1;
+  const G = ['Fail', 'Pass', 'Merit', 'Distinction'];
+  let g = res.score >= 85 ? 3 : res.score >= 70 ? 2 : res.score >= 55 ? 1 : 0, held = null;
+  const cap = (lvl, ok, why) => { if (g >= lvl && !ok) { g = lvl - 1; held = why; } };
+  cap(3, res.pitch >= 85, 'pitch'); cap(3, res.timing == null || res.timing >= 75, 'timing'); cap(3, !res.hold || res.hold.ratio < 1.75, 'a hesitation'); cap(3, res.tone == null || res.tone >= 75, 'tone'); cap(3, r >= 0.97, 'tempo');
+  cap(2, res.pitch >= 70, 'pitch'); cap(2, res.timing == null || res.timing >= 60, 'timing'); cap(2, r >= 0.8, 'tempo');
+  cap(1, res.pitch >= 55, 'pitch');
+  res.grade = G[g]; res.held = held;
+  return res;
+}
+
 const bestHtml = b => b ? `<span class="muted">Today’s best</span> <b class="gr ${b.grade[0].toLowerCase()}">${b.grade}</b> ${b.score}% <span class="muted">at ♩ ${b.bpm}</span>` : '';
 const pillBadge = b => b ? `<em class="gb ${b.grade[0].toLowerCase()}" title="Today’s best: ${b.grade} ${b.score}%">${b.grade[0]}</em>` : '';
 const SHORT = { major: 'Major', harmonic: 'Harm. minor', melodic: 'Mel. minor', natural: 'Nat. minor', chromatic: 'Chromatic', arpMajor: 'Major arp.', arpMinor: 'Minor arp.', arpMaj7: 'Maj 7th arp.', arpMin7: 'Min 7th arp.', arpDom7: 'Dom. 7th', arpDim7: 'Dim. 7th' };
 /* ---- scale practice memory: how each note went in recent runs, to spot trouble ---- */
 const noteName = n => 'CDEFGAB'[n.li] + (n.acc > 0 ? '♯'.repeat(n.acc) : '♭'.repeat(-n.acc));
-function recordScaleRun(skey, kind, devs, settle) {
+function recordScaleRun(skey, kind, devs, settle, gaps) {
   const all = state.scaleStats = state.scaleStats || {};
   const r = all[skey] = all[skey] || { runs: [] };
   const rd = v => v == null ? null : Math.round(v * 10) / 10;
-  r.runs.push({ t: Date.now(), kind, dev: devs.map(rd), settle: settle ? settle.map(rd) : null });
+  r.runs.push({ t: Date.now(), kind, dev: devs.map(rd), settle: settle ? settle.map(rd) : null, gap: gaps ? gaps.map(v => v == null ? null : Math.round(v * 100) / 100) : null });
   if (r.runs.length > 12) r.runs = r.runs.slice(-12);
   save();
 }
@@ -1361,7 +1459,8 @@ function troubleSpots(D) {
     const v = vals(i); if (v.length < 3) return null;
     const off = v.filter(x => Math.abs(x) > 12).length, meanAbs = mean(v.map(x => Math.min(60, Math.abs(x))));
     const slow = runs.map(r => r.settle && r.settle[i]).filter(x => x != null && x > 3).length;
-    if ((off >= 3 && (meanAbs > 12 || Math.abs(lean[i]) >= 8)) || slow >= 3) return { off, of: v.length, meanAbs, slow };
+    const gs = runs.map(r => r.gap && r.gap[i]).filter(x => x != null), hes = gs.filter(x => x >= 1.6).length;
+    if ((off >= 3 && (meanAbs > 12 || Math.abs(lean[i]) >= 8)) || slow >= 3 || hes >= 3) return { off, of: v.length, meanAbs, slow, hes, hesOf: gs.length };
     return null;
   });
   const same = (j, k) => Math.sign(lean[j]) === Math.sign(lean[k]) && Math.abs(lean[j]) >= 5 && Math.abs(lean[j] - lean[k]) < 10;
@@ -1369,6 +1468,7 @@ function troubleSpots(D) {
   prob.forEach((p, i) => {
     if (!p) return;
     let s0 = i, e = i;
+    if (p.hes >= 3 && p.off < 3) { spots.push({ a: Math.max(0, i - 1), b: i, s0: i, i, sev: p.hes * 8, p }); return; }
     while (s0 > 0 && same(s0 - 1, s0)) s0--;
     while (e < n - 1 && same(e + 1, e)) e++;
     let a = Math.max(0, s0 - 1);
@@ -1387,7 +1487,8 @@ function troubleSpots(D) {
   return merged.filter(m => !hidden.includes(m.a + '-' + m.b)).sort((x, y) => y.sev - x.sev).slice(0, 2).map(m => {
     const t = m.top, ln = lean[t.s0], nm = noteName(D.notes[t.s0]);
     let text;
-    if (t.p.slow >= 3 && t.p.off < 3) text = `Slow to settle on ${noteName(D.notes[t.i])}: over 3 seconds in ${t.p.slow} of the last ${runs.length} Check runs.`;
+    if (t.p.hes >= 3 && t.p.off < 3 && t.p.slow < 3) text = `You tend to hesitate going into ${noteName(D.notes[t.i])}: held up in ${t.p.hes} of the last ${t.p.hesOf} runs.`;
+    else if (t.p.slow >= 3 && t.p.off < 3) text = `Slow to settle on ${noteName(D.notes[t.i])}: over 3 seconds in ${t.p.slow} of the last ${runs.length} Check runs.`;
     else if (Math.abs(ln) >= 8 && t.s0 < t.i + 1 && m.b > t.s0) text = `From ${nm} the notes lean ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢): the hand position set there is off. Off in ${t.p.off} of the last ${t.p.of} runs.`;
     else if (Math.abs(ln) >= 8) text = `${noteName(D.notes[t.i])} lands ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢), off in ${t.p.off} of the last ${t.p.of} runs.`;
     else text = `${noteName(D.notes[t.i])} is unsteady: off by about ${Math.round(t.p.meanAbs)}¢ in ${t.p.off} of the last ${t.p.of} runs.`;
@@ -1625,77 +1726,99 @@ function mountScalesStep(el, ctx, st) {
     loop();
   }
 
-  /* The timed play-along (whole scale). With "listen first" on, your pitch line and the note colours stay hidden
-     until the run ends; then the stave and the trace show the whole run. */
+  /* The timed play-along (whole scale). The app follows your notes rather than the clock: each note is matched to
+     the written one by its pitch, in order, so a slow shift or a correction costs that note only and everything
+     after it is still judged on its own merits. With "listen first" on, your pitch line and the note colours stay
+     hidden until the run ends. */
   async function startRun() {
     autoResume();
     if (!A.Mic.running && !(await startMic())) toast('Playing along without intonation marks');
     stopRun();
-    const c = A.getCtx(), bpm = tempoOf(it.type), beat = 60 / bpm, npb = npbOf(it.type);
+    const c = A.getCtx(), bpm = tempoOf(it.type), beat = 60 / bpm, npb = npbOf(it.type), u = beat / npb, N = D.notes.length;
     const m = state.metro, count = m.beats >= 2 ? m.beats : 4;
     A.Metro.stop(); metroOwner = st.id; state.tempo[st.id] = bpm; save();
     A.Metro.start({ bpm, beats: count, sub: 1, accent: m.accent, ramp: { on: false }, muted: !m.sound });
     const pm = $('#p-metro'); if (pm && pm._redraw) pm._redraw();
     const t0 = A.Metro._next + count * beat;
-    const times = D.notes.map((n, i) => t0 + i * beat / npb);
-    const durs = D.notes.map((n, i) => i === D.notes.length - 1 ? 2 * beat : beat / npb);
+    const times = D.notes.map((n, i) => t0 + i * u);
+    const durs = D.notes.map((n, i) => i === N - 1 ? 2 * beat : u);
     if (P.guide) D.notes.forEach((n, i) => A.playNote(n.midi, times[i], durs[i] * 0.92, 'sine', 0.16));
     const { info, J } = tuning(), lf = LF();
-    run = { els: noteEls(), marks: [], raf: 0, cur: -1, timed: true };
-    run.els.forEach(e => { e.classList.remove('pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
+    const T = D.notes.map(n => targetOf(n.midi, info, J));
+    run = { els: noteEls(), marks: [], raf: 0, timed: true };
+    run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
     el.classList.add('running'); traceHush = lf;
     const pcol = colors();
     setGo(true);
-    const res = $('#pa-res', el), endT = times[times.length - 1] + durs[durs.length - 1];
-    paGuide = { notes: D.notes.map((n, i) => ({ t0: times[i], t1: times[i] + durs[i], tgt: targetOf(n.midi, info, J), m: n.midi, dev: null })), start: t0 - count * beat, end: endT, info, hush: lf };
-    const paint = i => { const k = run.marks[i]; if (run.els[i]) { run.els[i].classList.remove('pa-cur'); run.els[i].classList.add('pa-' + k.k); if (k.dev != null) run.els[i].style.color = devShade(Math.abs(k.dev) > 50 ? 99 : k.dev, pcol); } };
+    const res = $('#pa-res', el), endT = times[N - 1] + durs[N - 1];
+    paGuide = { notes: D.notes.map((n, i) => ({ t0: times[i], t1: times[i] + durs[i], tgt: T[i], m: n.midi, dev: null })), start: t0 - count * beat, end: endT, info, hush: lf };
+    // following you: the note you're on moves when you arrive at the next written note (or the one after, if one
+    // was missed), so the highlight and the trace's target notes keep pace with you, not the clock
+    const near = (x, k) => { const d = x - T[k]; return Math.abs(d) < 0.5 || Math.abs(d - 12) < 0.5; };
+    const onsets = Array(N).fill(null);
+    let fp = -1, curEl = null, lastHeard = 0;
     const loop = () => {
       if (!run) return;
       run.raf = requestAnimationFrame(loop);
       const now = c.currentTime, vis = now - (c.outputLatency || 0), lag = A.Mic.lag();
-      if (vis < t0) { res.textContent = 'Count-in… ' + (count - Math.floor((t0 - vis) / beat)); res.classList.add('countin'); }
+      if (vis < t0 && fp < 0) { res.textContent = 'Count-in… ' + (count - Math.floor((t0 - vis) / beat)); res.classList.add('countin'); }
       else res.classList.remove('countin');
-      let cur = -1; for (let i = 0; i < times.length; i++) if (times[i] <= vis) cur = i;
-      { let k = -1; for (let i = 0; i < times.length; i++) if (times[i] + lag - 0.08 <= now) k = i; A.Mic.expect = k >= 0 && now < endT + lag ? D.notes[k].midi : null; }
-      if (vis > endT) cur = -1;
-      if (cur !== run.cur) { if (run.els[run.cur]) run.els[run.cur].classList.remove('pa-cur'); if (run.els[cur]) run.els[cur].classList.add('pa-cur'); run.cur = cur; if (cur >= 0) res.textContent = `Note ${cur + 1} of ${times.length}`; }
-      while (run.marks.length < times.length) {
-        const i = run.marks.length, a = times[i] + durs[i] * 0.3 + lag, b = times[i] + Math.min(durs[i] * 0.9, durs[i] - 0.03) + lag;
-        if (now < b + 0.02) break;
-        const win = live.filter(d => d.t >= a && d.t <= b);
-        const got = win.filter(d => d.midi != null).map(d => d.midi).sort((x, y) => x - y);
-        const med = arr => { const s2 = arr.slice().sort((x, y) => x - y); return s2.length ? s2[s2.length >> 1] : null; };
-        const sounding = win.filter(d => d.rms > A.Mic.thresh);
-        let k = 'none', dev = null;
-        if (A.Mic.running && got.length >= 2) { dev = (got[got.length >> 1] - targetOf(D.notes[i].midi, info, J)) * 100; if (Math.abs(dev - 1200) < 60) dev -= 1200; k = Math.abs(dev) > 50 ? 'bad' : devColor(dev); }
-        const clar = med(sounding.map(d => d.clarity || 0)), db = sounding.length ? 20 * Math.log10(med(sounding.map(d => d.rms)) + 1e-9) : null;
-        run.marks.push({ k, dev, clar, db });
-        if (paGuide && paGuide.notes[i]) paGuide.notes[i].dev = Math.abs(dev) > 50 ? 99 : dev, paGuide.notes[i].marked = true;
-        if (!lf) paint(i); else if (run.els[i]) run.els[i].classList.remove('pa-cur');
+      const r = live.filter(d => d.t > now - 0.07 && d.midi != null).map(d => d.midi).sort((a, b) => a - b);
+      if (r.length) lastHeard = now;
+      if (r.length >= 2 && now > t0 - beat * 0.75) {
+        const md = r[r.length >> 1];
+        for (const k of [fp + 1, fp + 2]) if (k < N && near(md, k)) { onsets[k] = live.filter(d => d.t > now - 0.07 && d.midi != null)[0].t; fp = k; break; }
       }
-      if (run.marks.length === times.length && now > endT + lag + 0.1) {
-        const n = run.marks.length, cnt = k => run.marks.filter(x => x.k === k).length, heard = n - cnt('none');
-        const tgt = targetOf2(it.type);
-        if (lf) run.marks.forEach((_, i) => paint(i));
-        let html;
-        if (!A.Mic.running || heard < n * 0.75) html = `Done at ♩ ${bpm}.${A.Mic.running ? ' Not enough was heard to grade it: play a little louder or move closer.' : ''}`;
-        else {
-          recordScaleRun(D.skey, 'run', run.marks.map(x => x.dev == null ? null : Math.abs(x.dev) > 50 && Math.abs(x.dev) < 1100 ? 99 * Math.sign(x.dev) : x.dev));
-          const r = gradeRun(run.marks), best = (state.day.best = state.day.best || {})[D.skey];
-          const isBest = !best || r.score > best.score || (r.score === best.score && bpm > best.bpm);
-          if (isBest) state.day.best[D.skey] = { score: r.score, grade: r.grade, bpm };
-          html = `<b class="gr ${r.grade[0].toLowerCase()}">${r.grade}</b> ${r.score}% at ♩ ${bpm} <span class="muted">(Pitch ${r.pitch}%${r.tone != null ? ` · Tone ${r.tone}%` : ''}${r.held ? ` · held back by ${r.held}` : ''})</span>${isBest && best ? ' · <b>new best today!</b>' : ''}<br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out`;
-          if (r.grade === 'Distinction' && bpm < tgt) { html += ` · ready for ♩ ${Math.min(tgt, bpm + 4)}`; P.tempo[it.type] = Math.min(tgt, bpm + 4); $('#pa-bpm', el).textContent = '♩ ' + P.tempo[it.type]; }
-          else if (r.grade === 'Distinction') html += ' · at target tempo ✓';
-          if (isBest) { const bb = $('#pa-best', el); if (bb) bb.innerHTML = bestHtml(state.day.best[D.skey]); }
-          markPill(sc_i(), state.day.best[D.skey]);
-        }
-        P.last = { key: D.skey, text: html }; save();
-        res.innerHTML = html;
-        // look after: the trace shows the whole run until you tap it or start something else
-        if (paGuide) { paGuide.done = true; paGuide.data = live.filter(d => d.t >= paGuide.start + lag - 0.3 && d.t <= endT + lag + 0.5); }
-        stopRun(true, true); setGo(false); refreshSpots();
+      A.Mic.expect = D.notes[Math.max(0, fp)].midi;
+      // highlight: the note you're on (or, before you start, the note due)
+      const hi = fp >= 0 ? fp : (vis >= t0 ? Math.min(N - 1, Math.floor((vis - t0) / u)) : -1);
+      const e = hi >= 0 ? run.els[hi] : null;
+      if (e !== curEl) { if (curEl) curEl.classList.remove('pa-cur'); if (e) e.classList.add('pa-cur'); curEl = e; if (hi >= 0) res.textContent = `Note ${hi + 1} of ${N}`; }
+      // re-time the target notes on the trace from where you are
+      if (paGuide && fp >= 0) {
+        const off = onsets[fp] - (times[fp] + lag);
+        paGuide.notes.forEach((n, k) => {
+          if (k < fp) { n.t0 = onsets[k] - lag; n.t1 = (onsets[k + 1] != null ? onsets[k + 1] : onsets[k] + u) - lag; }
+          else if (k === fp) { n.t0 = onsets[k] - lag; n.t1 = Math.max(now - lag, onsets[k] - lag + u); }
+          else { n.t0 = times[k] + off; n.t1 = n.t0 + durs[k]; }
+        });
+        paGuide.end = paGuide.notes[N - 1].t1;
       }
+      // finished: the last note has had time to sound, or a long silence after it, or well past the end
+      const lastDone = fp === N - 1 && now - onsets[N - 1] > Math.max(0.7, 1.4 * beat) && now - lastHeard > 0.25;
+      const timeout = now > endT + lag + Math.max(3, 0.5 * (endT - t0)) && now - lastHeard > 1;
+      const hardStop = now > endT + lag + Math.max(8, endT - t0);   // never runs on indefinitely
+      if (lastDone || timeout || hardStop || (fp === N - 1 && now - onsets[N - 1] > 4 * beat + 1)) finish(now, lag);
+    };
+    const finish = (now, lag) => {
+      cancelAnimationFrame(run.raf);
+      const frames = live.filter(d => d.t >= t0 - beat + lag * 0 - 0.2 && d.t <= now);
+      const r2 = scoreScaleRun(frames, T, { npb, target: targetOf2(it.type), u });
+      run.marks = r2.notes.map(x => ({ k: x.dev == null ? 'none' : Math.abs(x.dev) > 50 ? 'bad' : devColor(x.dev), dev: x.dev }));
+      run.marks.forEach((k, i) => { const x = run.els[i]; if (!x) return; x.classList.remove('pa-cur'); x.classList.add('pa-' + k.k); if (k.dev != null) x.style.color = devShade(Math.abs(k.dev) > 50 ? 99 : k.dev, pcol); });
+      if (paGuide) {
+        r2.notes.forEach((x, k) => { const n = paGuide.notes[k]; if (x.onset != null) { n.t0 = x.onset - lag; n.t1 = (x.end != null ? x.end : x.onset + u) - lag; } n.dev = x.dev == null ? null : Math.abs(x.dev) > 50 ? 99 : x.dev; n.marked = x.dev != null; });
+        paGuide.done = true; paGuide.data = frames; paGuide.end = Math.max(...paGuide.notes.map(n => n.t1)); paGuide.notes0 = Math.min(...paGuide.notes.map(n => n.t0));
+      }
+      const cnt = k => run.marks.filter(x => x.k === k).length;
+      let html;
+      if (!A.Mic.running || r2.heard < N * 0.75) html = `Done.${A.Mic.running ? ' Not enough was heard to grade it: play a little louder or move closer.' : ''}`;
+      else {
+        recordScaleRun(D.skey, 'run', r2.notes.map(x => x.dev == null ? null : Math.abs(x.dev) > 50 && Math.abs(x.dev) < 1100 ? 99 * Math.sign(x.dev) : x.dev), null, r2.notes.map(x => x.gap));
+        const best = (state.day.best = state.day.best || {})[D.skey];
+        const isBest = !best || r2.score > best.score || (r2.score === best.score && r2.bpm > best.bpm);
+        if (isBest) state.day.best[D.skey] = { score: r2.score, grade: r2.grade, bpm: r2.bpm };
+        const f = v => v == null ? '–' : v + '%';
+        html = `<b class="gr ${r2.grade[0].toLowerCase()}">${r2.grade}</b> ${r2.score}% · played at ♩ ${r2.bpm} <span class="muted">(target ${targetOf2(it.type)})</span>${isBest && best ? ' · <b>new best today!</b>' : ''}
+          <br><span class="muted">Pitch ${f(r2.pitch)} · Timing ${f(r2.timing)} · Tone ${f(r2.tone)} · Tempo ${f(r2.tempo)}${r2.held ? ` · held back by ${r2.held}` : ''}</span>
+          <br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out${r2.hold ? ` · held up going into ${noteName(D.notes[r2.hold.k])} (${r2.hold.ratio.toFixed(1)}× a note)` : ''}`;
+        if (r2.grade === 'Distinction' && bpm < targetOf2(it.type)) { const nb = Math.min(targetOf2(it.type), bpm + 4); html += ` · metronome up to ♩ ${nb}`; P.tempo[it.type] = nb; $('#pa-bpm', el).textContent = '♩ ' + nb; }
+        if (isBest) { const bb = $('#pa-best', el); if (bb) bb.innerHTML = bestHtml(state.day.best[D.skey]); }
+        markPill(sc_i(), state.day.best[D.skey]);
+      }
+      P.last = { key: D.skey, text: html }; save();
+      res.innerHTML = html;
+      stopRun(true, true); setGo(false); refreshSpots();
     };
     loop();
   }
