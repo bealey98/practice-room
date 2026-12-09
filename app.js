@@ -600,13 +600,17 @@ function mountTone(el, st) {
     const per = s.toneAutoStr || {};
     return curStr != null && per[curStr] != null ? per[curStr] : s.toneAuto;
   }
+  // the bottom of the scale sits a little above the room's own noise (the mic's quiet level + 6 dB), so a silent
+  // room reads as zero rather than a sliver of sound, and the scale never spans less than 12 dB
+  function noiseLo() { const f = A.Mic.floor; return f ? 20 * Math.log10(f + 1e-9) + 6 : -90; }
+  function lift(r) { if (!r) return r; const lo = Math.min(Math.max(r.lo, noiseLo()), r.hi - 12); return { lo, hi: r.hi }; }
   function rangeNow() {
-    if (s.toneRange) return { lo: s.toneRange.lo, hi: s.toneRange.hi };
+    if (s.toneRange) return lift({ lo: s.toneRange.lo, hi: s.toneRange.hi });
     const top = topNow();
-    if (top != null) return { lo: top - 30, hi: top };
+    if (top != null) return lift({ lo: top - 30, hi: top });
     return null;
   }
-  function vOf(db, r) { r = r || rangeNow() || { lo: peak - 30, hi: peak }; return clamp((db - r.lo) / Math.max(6, r.hi - r.lo), 0, 1); }
+  function vOf(db, r) { r = r || rangeNow() || lift({ lo: peak - 30, hi: peak }); return clamp((db - r.lo) / Math.max(6, r.hi - r.lo), 0, 1); }
   // After each bow, move the remembered top toward how loud that bow got: most of the way if it was louder (so it
   // doesn't sit pinned at the top), a quarter of the way if it was quieter, so a quiet string or a soft day settles
   // in over a few bows without the scale jumping. Per string, plus an overall one.
@@ -1346,14 +1350,29 @@ function gradeRun(marks) {
      heard don't count. It takes points off below 85% and stops Distinction below 75% and Merit below 40%.
    - Speed: your typical note length as a tempo against the target. From 80% of the target up there's no effect;
      below that points come off, and Distinction needs 80% of the target and Merit 65%. Faster is never penalised. */
+// A single reading that disagrees with the readings around it (by more than 60¢, within 45 ms either side) is a
+// detector slip (an octave or a twelfth at a bow change, a string crossing's noise), not the player: drop it.
+function despike(frames) {
+  return frames.map((d, i) => {
+    if (d.midi == null) return d;
+    const near = [];
+    for (let j = i - 1; j >= 0 && d.t - frames[j].t <= 0.045; j--) if (frames[j].midi != null) near.push(frames[j].midi);
+    for (let j = i + 1; j < frames.length && frames[j].t - d.t <= 0.045; j++) if (frames[j].midi != null) near.push(frames[j].midi);
+    near.push(d.midi);
+    if (near.length < 3) return { ...d, midi: null };
+    const s = near.sort((a, b) => a - b), m = s[s.length >> 1];
+    return Math.abs(d.midi - m) > 0.6 ? { ...d, midi: null } : d;
+  });
+}
 function scoreScaleRun(frames, T, o) {
+  frames = despike(frames);
   const N = T.length, F = frames.length;
   const notes = T.map(() => ({ onset: null, end: null, dev: null, clar: null, db: null, gap: null, voiced: 0 }));
   const res = { notes, heard: 0, pitch: null, timing: null, tone: null, score: 0, grade: 'Fail', held: null, bpm: null, hold: null };
   if (F < 10) return res;
   const S = N + 2, back = new Uint8Array(F * S);
   let prev = new Float64Array(S).fill(1e9); prev[0] = 0;
-  const cost = (m, s) => { if (m == null) return 0.02; if (s === 0 || s === N + 1) return 0.9; const d = m - T[s - 1]; return Math.min(1.5, Math.abs(d), Math.abs(d - 12) + 0.2); };
+  const cost = (m, s) => { if (m == null) return 0.02; if (s === 0 || s === N + 1) return 0.9; const d = m - T[s - 1]; return Math.min(1.5, Math.abs(d), Math.abs(d - 12) + 0.3, Math.abs(d - 19.02) + 0.4); };
   for (let f = 0; f < F; f++) {
     const cur = new Float64Array(S), mm = frames[f].midi;
     for (let s = 0; s < S; s++) {
@@ -1372,14 +1391,16 @@ function scoreScaleRun(frames, T, o) {
   const byNote = T.map(() => []);
   for (let f = 0; f < F; f++) if (st[f] >= 1 && st[f] <= N) byNote[st[f] - 1].push(frames[f]);
   const med = a => { const b = a.slice().sort((x, y) => x - y); return b.length ? b[b.length >> 1] : null; };
-  byNote.forEach((fr, k) => { const v = fr.filter(d => d.midi != null); notes[k].voiced = v.length; if (v.length) { notes[k].onset = v[0].t; notes[k].end = v[v.length - 1].t; } });
+  // each note's own readings: those near its main pitch (stray readings assigned to it at the edges are left out)
+  const core = byNote.map(fr => { const v = fr.filter(d => d.midi != null); if (!v.length) return v; const m = med(v.map(d => d.midi)); return v.filter(d => Math.abs(d.midi - m) <= 0.7); });
+  core.forEach((v, k) => { notes[k].voiced = v.length; if (v.length) { notes[k].onset = v[0].t; notes[k].end = v[v.length - 1].t; } });
   notes.forEach((n, k) => {
     if (n.onset == null) return;
     const nextOn = notes.slice(k + 1).find(x => x.onset != null), dur = (nextOn ? nextOn.onset : n.end) - n.onset;
-    const v = byNote[k].filter(d => d.midi != null);
+    const v = core[k];
     let w = v.filter(d => d.t >= n.onset + Math.min(0.06, 0.2 * dur) && d.t <= n.onset + Math.max(0.12, 0.6 * dur));
     if (w.length < 2) w = v;
-    if (w.length >= 2) { let dv = (med(w.map(d => d.midi)) - T[k]) * 100; if (Math.abs(dv - 1200) < 60) dv -= 1200; n.dev = dv; res.heard++; }
+    if (w.length >= 2) { let dv = (med(w.map(d => d.midi)) - T[k]) * 100; if (Math.abs(dv - 1200) < 60) dv -= 1200; else if (Math.abs(dv - 1902) < 60) dv -= 1902; n.dev = dv; res.heard++; }
     const snd = byNote[k].filter(d => d.rms > (A.Mic.thresh || 0.006));
     if (snd.length) { n.clar = med(snd.map(d => d.clarity || 0)); n.db = 20 * Math.log10(med(snd.map(d => d.rms)) + 1e-9); }
   });
@@ -1629,7 +1650,7 @@ function mountScalesStep(el, ctx, st) {
     setGo(true);
     const res = $('#pa-res', el);
     const clearFrom = k => { for (let q = k; q < N; q++) { marks[q] = { land: null, settle: null, passed: false }; const e = els[idx[q]]; if (e) { e.classList.remove('pa-cur', 'pa-pass'); e.style.color = ''; } } };
-    const setCur = () => { els.forEach(e => e.classList.remove('pa-cur')); const e = els[idx[p]]; if (e) e.classList.add('pa-cur'); A.Mic.expect = D.notes[idx[p]].midi; arr = null; stepTarget = { tgt: tg(p), gate: gate(p) }; };
+    const setCur = () => { els.forEach(e => e.classList.remove('pa-cur')); const e = els[idx[p]]; if (e) e.classList.add('pa-cur'); A.Mic.expect = [D.notes[idx[p]].midi, D.notes[idx[Math.min(N - 1, p + 1)]].midi]; arr = null; stepTarget = { tgt: tg(p), gate: gate(p) }; };
     setCur();
     const label = { check: 'Check run', step: 'Step through', drill: 'Landing drill' }[cfg.kind];
     const say = html => { if (html !== lastTxt) { res.innerHTML = html; lastTxt = html; bindRes(); } };
@@ -1729,20 +1750,24 @@ function mountScalesStep(el, ctx, st) {
     res.textContent = 'Start when you’re ready: the run begins with your first note.';
     const begun = c.currentTime;
     paGuide = { notes: D.notes.map((n, i) => ({ t0: 0, t1: 0, tgt: T[i], m: n.midi, dev: null })), start: begun, end: begun + N * uT + 2, info, hush: lf };
-    const near = (x, k) => { const d = x - T[k]; return Math.abs(d) < 0.5 || Math.abs(d - 12) < 0.5; };
+    // moving on needs a settled reading of the next note: three quarters of the last 0.1 s within 50¢ of it (a stray frame,
+    // an octave slip or a slide passing through it doesn't count). Skipping to the note after (one missed) needs
+    // 0.3 s of it, and never happens when that note is the pitch you're already on (the turn at the top of an arpeggio).
+    const holds = (k, secs, need, now) => { const w = live.filter(d => d.t > now - secs && d.midi != null); if (w.length < (secs > 0.2 ? 10 : 4)) return null; const ok = w.filter(d => Math.abs(d.midi - T[k]) < 0.5); return ok.length / w.length >= need ? ok[0].t : null; };
     const onsets = Array(N).fill(null);
-    let fp = -1, curEl = null, lastHeard = 0;
+    let fp = -1, curEl = null, lastHeard = 0, shownFp = -1;
     const loop = () => {
       if (!run) return;
       run.raf = requestAnimationFrame(loop);
       const now = c.currentTime, lag = A.Mic.lag();
       const rr = live.filter(d => d.t > now - 0.07 && d.midi != null), r = rr.map(d => d.midi).sort((a, b) => a - b);
       if (r.length) lastHeard = now;
-      // follow: the note you're on moves when you arrive at the next written note (or the one after, if one was missed)
-      if (r.length >= 2) { const md = r[r.length >> 1]; for (const k of [fp + 1, fp + 2]) if (k < N && near(md, k)) { onsets[k] = rr[0].t; fp = k; break; } }
-      A.Mic.expect = D.notes[Math.max(0, fp)].midi;
+      // follow: the note you're on moves when you've arrived at the next written note (or the one after, if one was missed)
+      if (fp + 1 < N) { let at = holds(fp + 1, 0.1, 0.75, now); if (at != null) { onsets[fp + 1] = at; fp++; } else if (fp + 2 < N && (fp < 0 || Math.abs(T[fp + 2] - T[fp]) > 0.5) && (at = holds(fp + 2, 0.3, 0.85, now)) != null) { onsets[fp + 2] = at; fp += 2; } }
+      A.Mic.expect = [0, 1, 2].map(j => D.notes[Math.min(N - 1, Math.max(0, fp) + j)].midi);
       const e = fp >= 0 ? run.els[fp] : run.els[0];
-      if (e !== curEl) { if (curEl) curEl.classList.remove('pa-cur'); if (e) e.classList.add('pa-cur'); curEl = e; if (fp >= 0) res.textContent = `Note ${fp + 1} of ${N}`; }
+      if (e !== curEl) { if (curEl) curEl.classList.remove('pa-cur'); if (e) e.classList.add('pa-cur'); curEl = e; }
+      if (fp !== shownFp) { shownFp = fp; if (fp >= 0) res.textContent = `Note ${fp + 1} of ${N}`; }
       // the trace's target notes: waiting just ahead until you start, then spaced at the target speed from where you are
       if (paGuide) {
         const base = fp >= 0 ? onsets[fp] - lag : now - lag + 0.4, from = Math.max(0, fp);
@@ -1827,7 +1852,7 @@ function mountScalesStep(el, ctx, st) {
       // highlight the note due now
       const q = Math.floor((vis - R) / u), e = q >= 0 && q < idx.length ? els[idx[q]] : null;
       if (e !== curEl) { if (curEl) curEl.classList.remove('pa-cur'); if (e) { e.classList.add('pa-cur'); if (q === 0) idx.forEach(i => { if (els[i]) els[i].style.color = ''; }); } curEl = e; }
-      { const k = Math.floor((now - lag - R) / u); A.Mic.expect = k >= 0 && k < idx.length ? D.notes[idx[k]].midi : null; }
+      { const k = Math.floor((now - lag - R) / u); A.Mic.expect = k >= 0 && k < idx.length ? [D.notes[idx[k]].midi, D.notes[idx[Math.min(idx.length - 1, k + 1)]].midi] : [D.notes[idx[0]].midi]; }
       // mark notes as their listening windows pass
       while (marks.length < idx.length) {
         const k = marks.length, ta = R + k * u + u * 0.3 + lag, tb = R + k * u + u * 0.9 + lag;
@@ -2004,5 +2029,5 @@ function vSettings(c) {
 ensureDay(); checkAway();
 go(location.hash.slice(1) || 'practice');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__app = { state, go, render, live, devShade, colors, scaleItems, getScale, beamAbc };
+window.__app = { state, go, render, live, devShade, colors, scaleItems, getScale, beamAbc, scoreScaleRun, despike, get paGuide() { return paGuide; } };
 }

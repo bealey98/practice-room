@@ -373,8 +373,8 @@
           // was just sounding, and its dip is nearly as deep, take the lower octave. A real leap up an octave has an
           // equally deep dip only at its own period, so it isn't folded unless the context says otherwise.
           if (r.sub && r.sub.clarity > 0.8) {
-            const low = midi - 12, near = m => m != null && Math.abs(low - m) < 0.7;
-            // the play-along knows the note due now: an octave above it is the detector, not the player
+            const low = midi - 12, near = m => m != null && (Array.isArray(m) ? m.some(x => Math.abs(low - x) < 0.7) : Math.abs(low - m) < 0.7);
+            // the play-along knows the notes due now and next: an octave above one of them is the detector, not the player
             let fold = near(this.expect) && r.sub.ratio < 1;
             // a note that flips up an octave mid-note for a moment is the detector too; a real leap up an octave
             // that lasts more than 0.15 s is let through
