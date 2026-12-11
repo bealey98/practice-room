@@ -216,9 +216,26 @@ const fmtMin = m => m >= 60 ? Math.floor(m / 60) + 'h' + (m % 60 ? ' ' + (m % 60
 const AWAY = 5 * 60e3;
 function checkAway() {
   const d = state.day; if (!d) return;
-  if (d.running && Date.now() - d.lastSeen > AWAY) { pauseTimer(d.lastSeen); toast('Paused while you were away. Tap the timer to carry on.'); }
+  if (d.running && Date.now() - d.lastSeen > AWAY) {
+    const gone = (Date.now() - d.lastSeen) / 1000;
+    pauseTimer(d.lastSeen);
+    // practising elsewhere (another app on the tablet) counts if you say so
+    toast(`Paused while you were away (${fmt(gone)}).`, { label: 'Count it', fn: () => countBack(gone) });
+  }
   d.lastSeen = Date.now(); save();
 }
+// no notes for 90 s while the mic is listening: the section's timer stops, back-dated to the last note heard.
+// Playing again resumes it (two seconds of clear playing), and the toast can put the quiet time back.
+const QUIET = 90e3, quiet = { heard: 0, ev: 0 };
+setInterval(() => {
+  const d = state.day, now = Date.now();
+  if (!d || !d.running || document.visibilityState !== 'visible' || now - quiet.ev > 3000) return;
+  const from = Math.max(quiet.heard, d.since);
+  if (now - from < QUIET) return;
+  pauseTimer(from); tickTop();
+  const gone = (now - from) / 1000;
+  toast('Timer paused: nothing heard for a while. Playing starts it again.', { label: 'Count it', fn: () => countBack(gone) });
+}, 2000);
 let wakeLock = null;
 async function wake(on) {
   try {
@@ -227,7 +244,7 @@ async function wake(on) {
   } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { if (ensureDay()) { stopStepAudio(); go('practice'); } checkAway(); if (state.day.running) wake(true); render(); }
+  if (document.visibilityState === 'visible') { quiet.heard = Date.now(); if (ensureDay()) { stopStepAudio(); go('practice'); } checkAway(); if (state.day.running) wake(true); render(); }
   else { state.day.lastSeen = Date.now(); saveNow(); }
 });
 setInterval(() => { if (document.visibilityState === 'visible' && state.day) { state.day.lastSeen = Date.now(); save(); } }, 15000);
@@ -235,7 +252,13 @@ document.addEventListener('pointerdown', () => { try { A.getCtx(); } catch (e) {
 
 /* ================= routing ================= */
 let toastT = 0;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3200); }
+function toast(msg, act) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT);
+  if (act) { const b = document.createElement('button'); b.className = 'toast-act'; b.textContent = act.label; b.onclick = () => { t.hidden = true; act.fn(); }; t.append(b); }
+  toastT = setTimeout(() => { t.hidden = true; }, act ? 9000 : 3200);
+}
+// put time back on the current section (after an automatic pause that shouldn't have counted against you)
+function countBack(secs) { const st = curStep(); if (!st || secs <= 0) return; prog(st.id).el += secs; save(); tickTop(); toast(`Added ${fmt(secs)} to ${st.name}`); }
 const ROUTES = ['practice', 'tuner', 'drone', 'metro', 'trace', 'scales', 'settings', 'edit'];
 const TOOL_TITLES = { tuner: 'Tuner', drone: 'Drone', metro: 'Metronome', trace: 'Intonation trace', scales: 'Scales', settings: 'Settings', edit: 'Edit routine' };
 let route = 'practice';
@@ -335,7 +358,8 @@ function openMenu() {
   const d = state.day;
   m.innerHTML = `<div class="drawer" role="dialog" aria-label="Menu">
     <div class="row"><b class="grow" style="font-size:18px">Today</b><span class="muted small">${fmt(state.steps.reduce((a, s) => a + elapsed(s), 0))} of ${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>
-    <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><span>${esc(s.name)}</span><span class="t">${fmt(elapsed(s))} / ${s.min}m</span></li>`).join('')}</ol>
+    <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><span>${esc(s.name)}</span><button class="t" data-et="${i}" aria-label="Set the time for ${esc(s.name)}">${fmt(elapsed(s))} / ${s.min}m</button></li>`).join('')}</ol>
+    <p class="muted small" style="margin:2px 10px 0">Tap a time to set it yourself, e.g. for practice done in another app.</p>
     <button class="ghost" data-r="edit" style="justify-self:start;display:flex;gap:8px;align-items:center">${I.edit}Edit routine</button>
     <h4>Tools</h4>
     <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="settings">${I.gear}Settings</button></div>
@@ -343,6 +367,32 @@ function openMenu() {
   m.onclick = e => { if (e.target === m) closeMenu(); };
   $$('[data-r]', m).forEach(b => b.onclick = () => go(b.dataset.r));
   $$('.mlist li', m).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
+  $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); editTime(b.closest('li'), state.steps[+b.dataset.et]); });
+}
+// set a section's time by hand: minutes (and optionally seconds), and whether it's done
+function editTime(li, st) {
+  const e = Math.round(elapsed(st)), p = prog(st.id);
+  li.onclick = null; li.classList.add('editing');
+  li.innerHTML = `<span class="n">${p.done ? '✓' : ''}</span><span>${esc(st.name)}</span>
+    <span class="et"><input type="number" inputmode="numeric" min="0" max="600" value="${Math.floor(e / 60)}" aria-label="Minutes"><span>m</span>
+    <input type="number" inputmode="numeric" min="0" max="59" value="${e % 60}" aria-label="Seconds"><span>s</span></span>
+    <span class="et-row"><label><input type="checkbox" ${p.done ? 'checked' : ''}> Done</label><button class="ghost small" data-x>Cancel</button><button class="primary small" data-ok>Set</button></span>`;
+  const [mi, si] = $$('input[type=number]', li), dn = $('input[type=checkbox]', li);
+  li.addEventListener('click', ev => ev.stopPropagation());
+  mi.focus(); mi.select();
+  $('[data-x]', li).onclick = openMenu;
+  const ok = () => {
+    const secs = Math.max(0, (+mi.value || 0) * 60 + Math.min(59, +si.value || 0)), d = state.day;
+    const cur = curStep() && curStep().id === st.id && d.running;
+    p.el = secs; if (cur) d.since = Date.now();
+    const wasDone = p.done; p.done = dn.checked;
+    // marking the section you're on as done moves on, as Next would
+    if (p.done && !wasDone && curStep() && curStep().id === st.id && d.tuned && !d.finished) { p.el = secs; if (d.running) d.since = Date.now(); save(); closeMenu(); leaveStep(true); return; }
+    if (state.steps.every(x => prog(x.id).done)) d.finished = true; else if (d.finished && !p.done) d.finished = false;
+    save(); toast(`${st.name}: ${fmt(secs)}`); render(); openMenu();
+  };
+  $('[data-ok]', li).onclick = ok;
+  [mi, si].forEach(x => x.onkeydown = ev => { if (ev.key === 'Enter') ok(); });
 }
 function closeMenu() { $('#menu').hidden = true; }
 
@@ -978,7 +1028,8 @@ A.Mic.on(ev => {
   } else bleedOn = false;
   live.push({ t: ev.t, midi: m, rms: ev.rms, clarity: ev.clarity });
   // two seconds of clear playing while the section's timer is paused resumes it (short gaps are allowed)
-  if (m != null && ev.rms > A.Mic.thresh * 1.6) { if (!voiced.since || ev.t - voiced.last > 0.3) voiced.since = ev.t; voiced.last = ev.t; if (ev.t - voiced.since > 2 && state.day && !state.day.running) autoResume(); }
+  const wall = Date.now(); if (wall - quiet.ev > 3000) quiet.heard = wall; quiet.ev = wall;   // mic just (re)started: the wait starts now
+  if (m != null && ev.rms > A.Mic.thresh * 1.6) { quiet.heard = wall; if (!voiced.since || ev.t - voiced.last > 0.3) voiced.since = ev.t; voiced.last = ev.t; if (ev.t - voiced.since > 2 && state.day && !state.day.running) autoResume(); }
   while (live.length && ev.t - live[0].t > 60) live.shift();   // a minute: long enough to look back over a whole run
   if (rec) rec.data.push({ t: ev.t - rec.start, midi: m });
 });
@@ -2029,5 +2080,5 @@ function vSettings(c) {
 ensureDay(); checkAway();
 go(location.hash.slice(1) || 'practice');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-window.__app = { state, go, render, live, devShade, colors, scaleItems, getScale, beamAbc, scoreScaleRun, despike, get paGuide() { return paGuide; } };
+window.__app = { state, go, render, live, devShade, colors, scaleItems, getScale, beamAbc, scoreScaleRun, despike, get paGuide() { return paGuide; }, quiet, editTime, openMenu };
 }

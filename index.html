@@ -144,7 +144,14 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .mlist li.cur{background:var(--surf2)}
 .mlist li .n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;border:1.5px solid var(--line);color:var(--mute)}
 .mlist li.done .n{background:var(--good);border-color:var(--good);color:#06240f}
-.mlist li .t{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.mlist li .t{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;background:none;border:0;padding:6px 8px;margin:-6px -8px;min-height:0;border-radius:8px;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
+.mlist li.editing{grid-template-columns:26px minmax(0,1fr) auto;row-gap:8px;background:var(--surf2);cursor:default}
+.mlist li .et{display:flex;align-items:center;gap:4px;font-size:14px;color:var(--mute)}
+.mlist li .et input{-moz-appearance:textfield;appearance:textfield;width:52px;min-height:38px;padding:4px 6px;text-align:right;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px}
+.mlist li .et-row{grid-column:2/4;display:flex;gap:8px;align-items:center;justify-content:flex-end}
+.mlist li .et-row label{margin-right:auto;display:flex;gap:6px;align-items:center;font-size:14px}
+.toast-act{margin-left:12px;background:none;border:0;color:inherit;font-weight:700;text-decoration:underline;padding:4px 2px;min-height:0;cursor:pointer}
+.toast{pointer-events:auto}
 .tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .tools button{border-radius:14px;justify-content:flex-start;display:flex;gap:10px;align-items:center;min-height:52px}
 .toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;z-index:40;max-width:90vw}

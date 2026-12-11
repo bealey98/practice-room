@@ -179,6 +179,22 @@
   }
 
   /* ---------- metronome ---------- */
+  // the start of a bar: a wood-block clack. A bright strike (noise, high-passed, so the mic's click detector still
+  // finds it) over a few inharmonic partials with a tiny downward bend, like a hard stick on wood. Everything has died
+  // away (−60 dB) within 45 ms, inside the window the pitch detector ignores around each click.
+  function clack(c, dest, t, noise) {
+    const out = c.createGain(); out.gain.value = 0.5; out.connect(dest);   // ~5 dB above an ordinary beat
+    const src = c.createBufferSource(), hp = c.createBiquadFilter(), g = c.createGain();
+    src.buffer = noise; hp.type = 'highpass'; hp.frequency.value = 1800; hp.Q.value = 0.7;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1.1, t + 0.0005); g.gain.exponentialRampToValueAtTime(0.001, t + 0.014);
+    src.connect(hp); hp.connect(g); g.connect(out); src.start(t); src.stop(t + 0.03);
+    for (const [f, a, d] of [[1120, 0.42, 0.045], [2610, 0.26, 0.032], [4180, 0.12, 0.02]]) {
+      const o = c.createOscillator(), og = c.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(f * 1.05, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.008);
+      og.gain.setValueAtTime(0, t); og.gain.linearRampToValueAtTime(a, t + 0.0008); og.gain.exponentialRampToValueAtTime(0.001, t + d);
+      o.connect(og); og.connect(out); o.start(t); o.stop(t + d + 0.005);
+    }
+  }
   const Metro = {
     on: false, bpm: 80, beats: 4, sub: 1, accent: true, ramp: null, onTick: null, beatLog: [], clickLog: [], muted: false,
     _next: 0, _beat: 0, _subi: 0, _bar: 0, _timer: null,
@@ -199,6 +215,7 @@
         for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
         this._noise = b;
       }
+      if (kind === 2) { clack(c, master, t, this._noise); this.clickLog.push({ t, seen: false }); if (this.clickLog.length > 48) this.clickLog.shift(); return; }
       const src = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
       src.buffer = this._noise;
       bp.type = 'bandpass'; bp.frequency.value = kind === 2 ? 4200 : kind === 1 ? 3000 : 2400; bp.Q.value = 1.4;
@@ -413,5 +430,5 @@
     }
   };
 
-  root.Audio2 = { loadBank, getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, yin, get aRef() { return aRef; } };
+  root.Audio2 = { loadBank, getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, yin, clack, get aRef() { return aRef; } };
 })(window);
