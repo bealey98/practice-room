@@ -120,6 +120,26 @@ if (!state.etudeV) {   // one 20-minute étude step instead of separate étude s
   }
   state.etudeV = 1;
 }
+// Two routines: the everyday one and a shorter one for Saturdays (lesson day). A Saturday step shares its id with the
+// everyday step of the same kind, so tools, tempos and the day's progress follow it if you switch routine mid-day.
+// state.steps is whichever routine today uses.
+const SAT_SCALES = ['major', 'harmonic', 'arpMajor', 'arpDom7'];
+function makeSat(main) {
+  return [['tone', 5, 'Long bows on each string, then a shape or two.'], ['vibrato', 5, ''], ['scales', 20, 'A shorter list today.'], ['sight', 5, ''], ['pieces', 25, 'One piece: whichever your lesson is on.']]
+    .map(([kind, min, note]) => {
+      const m = main.find(x => x.kind === kind);
+      return { id: m ? m.id : uid(), name: kind === 'pieces' ? 'Piece' : m ? m.name : KINDS[kind].label, min, kind, note, ...(kind === 'scales' ? { scaleTypes: SAT_SCALES.slice() } : {}), ...(kind === 'pieces' ? { onePiece: true } : {}) };
+    });
+}
+if (!state.routine) state.routine = state.steps;
+delete state.steps;
+if (!state.satV) { state.satSteps = makeSat(state.routine); state.satOn = true; state.satV = 1; }
+const usesSat = () => !!(state.day && state.day.plan === 'sat' && state.satSteps && state.satSteps.length);
+Object.defineProperty(state, 'steps', {
+  enumerable: false, configurable: true,
+  get() { return usesSat() ? state.satSteps : state.routine; },
+  set(v) { if (usesSat()) state.satSteps = v; else state.routine = v; }
+});
 state.sight = Object.assign({ grade: 3, played: {} }, state.sight);
 state.sight.idx = Object.assign({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }, state.sight.idx);
 state.fing = Object.assign({ prefs: {}, ov: {} }, state.fing);
@@ -154,6 +174,17 @@ function dayKey(t = Date.now()) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 const weekday = () => new Date(Date.now() - state.settings.dayStart * 3600e3).getDay();
+const planFor = () => weekday() === 6 && state.satOn && state.satSteps && state.satSteps.length ? 'sat' : 'main';
+// switch today's routine, keeping the section you're on (or the first one not yet done)
+function setPlan(p) {
+  const d = state.day, cur = curStep(), was = d.running;
+  pauseTimer(); d.plan = p;
+  const i = cur ? state.steps.findIndex(x => x.id === cur.id) : -1;
+  d.idx = i >= 0 ? i : Math.max(0, state.steps.findIndex(x => !prog(x.id).done));
+  d.finished = d.tuned && state.steps.every(x => prog(x.id).done);
+  if (was && !d.finished) startTimer();
+  save();
+}
 function ensureDay() {
   const k = dayKey();
   if (state.day && state.day.date === k) return false;
@@ -162,7 +193,7 @@ function ensureDay() {
     const rec = state.steps.map(s => ({ name: s.name, min: s.min, el: Math.round((state.day.prog[s.id] || {}).el || 0), done: !!(state.day.prog[s.id] || {}).done }));
     if (rec.some(r => r.el > 0 || r.done)) { state.history.unshift({ date: state.day.date, steps: rec }); state.history = state.history.slice(0, 120); }
   }
-  state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} } };
+  state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
   save();
   return true;
 }
@@ -357,10 +388,11 @@ function openMenu() {
   const m = $('#menu'); m.hidden = false;
   const d = state.day;
   m.innerHTML = `<div class="drawer" role="dialog" aria-label="Menu">
-    <div class="row"><b class="grow" style="font-size:18px">Today</b><span class="muted small">${fmt(state.steps.reduce((a, s) => a + elapsed(s), 0))} of ${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>
+    <div class="row"><b class="grow" style="font-size:18px">Today${usesSat() ? ' <span class="muted small" style="font-weight:400">· Saturday routine</span>' : ''}</b><span class="muted small">${fmt(state.steps.reduce((a, s) => a + elapsed(s), 0))} of ${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>
     <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><span>${esc(s.name)}</span><button class="t" data-et="${i}" aria-label="Set the time for ${esc(s.name)}">${fmt(elapsed(s))} / ${s.min}m</button></li>`).join('')}</ol>
     <p class="muted small" style="margin:2px 10px 0">Tap a time to set it yourself, e.g. for practice done in another app.</p>
-    <button class="ghost" data-r="edit" style="justify-self:start;display:flex;gap:8px;align-items:center">${I.edit}Edit routine</button>
+    <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit routine</button>
+      ${state.satSteps && state.satSteps.length ? `<button class="ghost small" id="mn-plan">${usesSat() ? 'Use the full routine today' : 'Use the Saturday routine today'}</button>` : ''}</div>
     <h4>Tools</h4>
     <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="settings">${I.gear}Settings</button></div>
   </div>`;
@@ -368,6 +400,7 @@ function openMenu() {
   $$('[data-r]', m).forEach(b => b.onclick = () => go(b.dataset.r));
   $$('.mlist li', m).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
   $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); editTime(b.closest('li'), state.steps[+b.dataset.et]); });
+  const pl = $('#mn-plan', m); if (pl) pl.onclick = () => { stopStepAudio(); setPlan(usesSat() ? 'main' : 'sat'); toast(usesSat() ? 'Saturday routine for today' : 'Full routine for today'); go('practice'); };
 }
 // set a section's time by hand: minutes (and optionally seconds), and whether it's done
 function editTime(li, st) {
@@ -453,7 +486,7 @@ function vPractice(c) {
   if (st.kind === 'tone') mountTone($('#m-tone'), st);
   if (st.kind === 'sight') mountSight($('#m-sight'), st);
   if (st.kind === 'scales') mountScalesStep($('#m-scales'), ctx, st);
-  if (st.kind === 'pieces') mountPieces($('#m-pieces'));
+  if (st.kind === 'pieces') mountPieces($('#m-pieces'), st);
   if (on.includes('metro')) mountMetro($('#p-metro'), { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
   if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
   if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: !!staged, compact: !!staged && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: st.kind !== 'scales' && st.kind !== 'vibrato' });
@@ -1317,7 +1350,8 @@ function typeLabel(type) { const l = S.TYPES[type].label; return l.charAt(0).toL
 function scaleItems() {
   const kow = state.settings.keyOfWeek;
   const key = S.bestSpelling(kow, false);
-  return state.scaleList.filter(x => x.on).map(x => {
+  const st = route === 'practice' && state.day && curStep(), only = st && st.kind === 'scales' && st.scaleTypes;
+  return state.scaleList.filter(x => only ? only.includes(x.type) : x.on).map(x => {
     if (x.type === 'arpDom7') {   // exam style: the dominant 7th of the key, starting on its 5th
       const d = S.spellDegrees(key, S.TYPES.major.asc)[4];
       const tonic = S.LETTERS[d.li] + (d.acc > 0 ? '#'.repeat(d.acc) : 'b'.repeat(-d.acc));
@@ -1931,11 +1965,17 @@ function mountScalesStep(el, ctx, st) {
 
   const drawEdit = () => {
     stopRun();
-    el.innerHTML = `<div class="row"><b class="grow">Today’s scale list</b><button class="primary" id="se-done">Done</button></div>
+    const own = route === 'practice' && curStep() && curStep().scaleTypes;
+    el.innerHTML = `<div class="row"><b class="grow">${own ? 'Scale list for ' + esc(curStep().name) + (usesSat() ? ' (Saturdays)' : '') : 'Today’s scale list'}</b><button class="primary" id="se-done">Done</button></div>
       <div class="row" style="margin:8px 0 12px"><span class="muted">Key of the week</span><select id="se-kow">${MAJ_KEYS.map(k => `<option value="${k}" ${k === state.settings.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select><span class="muted small">Major and minor both start on this note.</span></div>
-      <ol class="check" style="grid-auto-flow:row">${state.scaleList.map((x, i) => `<li data-i="${i}" class="${x.on ? 'done' : ''}"><span class="b">${x.on ? '✓' : ''}</span><span>${S.TYPES[x.type].label}</span></li>`).join('')}</ol>`;
+      <ol class="check" style="grid-auto-flow:row">${state.scaleList.map((x, i) => { const on = own ? own.includes(x.type) : x.on; return `<li data-i="${i}" class="${on ? 'done' : ''}"><span class="b">${on ? '✓' : ''}</span><span>${S.TYPES[x.type].label}</span></li>`; }).join('')}</ol>`;
     $('#se-kow', el).onchange = e => { state.settings.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; save(); };
-    $$('.check li', el).forEach(li => li.onclick = () => { const x = state.scaleList[+li.dataset.i]; x.on = !x.on; save(); drawEdit(); });
+    $$('.check li', el).forEach(li => li.onclick = () => {
+      const x = state.scaleList[+li.dataset.i];
+      if (own) { const j = own.indexOf(x.type); if (j >= 0) { if (own.length > 1) own.splice(j, 1); } else own.push(x.type); state.day.scales = { i: 0, done: {} }; }
+      else x.on = !x.on;
+      save(); drawEdit();
+    });
     $('#se-done', el).onclick = () => { draw(); restartDrone(); };
   };
   draw();
@@ -1960,15 +2000,21 @@ function editFinger(D, i, after) {
 }
 
 /* ================= pieces ================= */
-function mountPieces(el) {
+function mountPieces(el, st) {
   let editing = false;
   const draw = () => {
-    el.innerHTML = `<button class="icon ghost more" aria-label="${editing ? 'Finish editing' : 'Edit pieces'}">${editing ? '✓' : I.edit}</button><h3>Current pieces</h3>
-      <div class="pieces">${state.pieces.map((p, i) => editing
+    // a one-piece step: pick today's piece from the list (remembered), the others tucked away
+    const one = st && st.onePiece && state.pieces.length > 1 && !editing;
+    if (one) state.day.piece = clamp(state.day.piece != null ? state.day.piece : state.ui.onePiece || 0, 0, state.pieces.length - 1);
+    const shown = one ? [state.pieces[state.day.piece]] : state.pieces;
+    el.innerHTML = `<button class="icon ghost more" aria-label="${editing ? 'Finish editing' : 'Edit pieces'}">${editing ? '✓' : I.edit}</button><h3>${one ? 'Today’s piece' : 'Current pieces'}</h3>
+      ${one ? `<div class="seg-ctl" style="margin:0 0 12px">${state.pieces.map((p, i) => `<button class="${i === state.day.piece ? 'on' : ''}" data-pk="${i}">${esc(p.name.length > 28 ? p.name.slice(0, 26) + '…' : p.name)}</button>`).join('')}</div>` : ''}
+      <div class="pieces">${shown.map((p, i) => editing
         ? `<div class="piece"><input class="plain" data-i="${i}" data-f="name" value="${esc(p.name)}" style="font-weight:700;font-size:18px" aria-label="Piece name"><input class="plain muted" data-i="${i}" data-f="focus" value="${esc(p.focus)}" placeholder="What to focus on" aria-label="Focus"><div class="row"><span class="grow"></span><button class="ghost" data-del="${i}">Remove</button></div></div>`
         : `<div class="piece"><b>${esc(p.name)}</b>${p.focus ? `<div class="muted">${esc(p.focus)}</div>` : ''}</div>`).join('')}
       ${editing ? '<button id="pc-add" style="justify-self:start">Add piece</button>' : ''}</div>`;
     $('.more', el).onclick = () => { editing = !editing; save(); draw(); };
+    $$('[data-pk]', el).forEach(b => b.onclick = () => { state.day.piece = state.ui.onePiece = +b.dataset.pk; save(); draw(); });
     $$('input[data-i]', el).forEach(inp => inp.oninput = () => { state.pieces[+inp.dataset.i][inp.dataset.f] = inp.value; save(); });
     $$('[data-del]', el).forEach(b => b.onclick = () => { state.pieces.splice(+b.dataset.del, 1); save(); draw(); });
     const add = $('#pc-add', el); if (add) add.onclick = () => { state.pieces.push({ name: 'New piece', focus: '' }); save(); draw(); };
@@ -2012,9 +2058,14 @@ function vScalesTool(c) {
 }
 
 /* ================= edit routine ================= */
+let editPlan = null;
 function vEdit(c) {
-  const steps = state.steps;
+  const sat = (editPlan || (usesSat() ? 'sat' : 'main')) === 'sat';
+  if (sat && !state.satSteps) state.satSteps = makeSat(state.routine);
+  const steps = sat ? state.satSteps : state.routine;
+  const seg = `<div class="seg-ctl" id="ed-plan"><button data-v="main" class="${sat ? '' : 'on'}">Every day</button><button data-v="sat" class="${sat ? 'on' : ''}">Saturdays</button></div>`;
   c.innerHTML = `<div style="max-width:900px;width:100%;margin:0 auto;display:grid;gap:12px">
+    <div class="row">${seg}${sat ? `<label class="row small" style="gap:6px;margin-left:8px"><input type="checkbox" id="ed-saton" ${state.satOn ? 'checked' : ''}>Use on Saturdays</label>` : ''}</div>
     <div class="row"><span class="grow muted">Total <b id="ed-total">${fmtMin(steps.reduce((a, s) => a + s.min, 0))}</b></span><button id="ed-add">Add step</button><button class="primary" id="ed-done">Done</button></div>
     <ol class="editlist">${steps.map((s, i) => `<li data-i="${i}">
       <input type="text" value="${esc(s.name)}" data-f="name" aria-label="Step name">
@@ -2023,16 +2074,22 @@ function vEdit(c) {
       <span class="row acts" style="gap:4px"><button class="icon" data-mv="-1" aria-label="Move up">↑</button><button class="icon" data-mv="1" aria-label="Move down">↓</button><button class="icon" data-del aria-label="Delete">✕</button></span>
       <input type="text" value="${esc(s.note || '')}" data-f="note" placeholder="Optional note shown during this step" style="grid-column:1/-1" aria-label="Note">
     </li>`).join('')}</ol>
-    <button class="ghost" id="ed-reset" style="justify-self:start">Reset to the default routine</button></div>`;
+    <button class="ghost" id="ed-reset" style="justify-self:start">${sat ? 'Reset to the default Saturday routine' : 'Reset to the default routine'}</button></div>`;
   $$('.editlist li', c).forEach(li => {
     const i = +li.dataset.i;
     $$('[data-f]', li).forEach(inp => inp.onchange = () => { const f = inp.dataset.f; steps[i][f] = f === 'min' ? Math.max(1, +inp.value || 1) : inp.value; if (f === 'kind') delete state.stepTools[steps[i].id]; save(); $('#ed-total').textContent = fmtMin(steps.reduce((a, s) => a + s.min, 0)); });
-    $$('[data-mv]', li).forEach(b => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return; const cur = curStep(); [steps[i], steps[j]] = [steps[j], steps[i]]; state.day.idx = Math.max(0, steps.indexOf(cur)); save(); render(); });
-    $('[data-del]', li).onclick = () => { if (!twoTap('del' + i, 'Tap ✕ again to delete')) return; const cur = curStep(); steps.splice(i, 1); state.day.idx = Math.max(0, steps.indexOf(cur)); save(); render(); };
+    $$('[data-mv]', li).forEach(b => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return; const cur = curStep(); [steps[i], steps[j]] = [steps[j], steps[i]]; if (steps === state.steps) state.day.idx = Math.max(0, steps.indexOf(cur)); save(); render(); });
+    $('[data-del]', li).onclick = () => { if (!twoTap('del' + i, 'Tap ✕ again to delete')) return; const cur = curStep(); steps.splice(i, 1); if (steps === state.steps) state.day.idx = Math.max(0, steps.indexOf(cur)); save(); render(); };
   });
+  $$('#ed-plan button', c).forEach(b => b.onclick = () => { editPlan = b.dataset.v; render(); });
+  const so = $('#ed-saton', c); if (so) so.onchange = () => { state.satOn = so.checked; save(); };
   $('#ed-add').onclick = () => { steps.push({ id: uid(), name: 'New step', min: 10, kind: 'plain', note: '' }); save(); render(); };
-  $('#ed-done').onclick = () => go('practice');
-  $('#ed-reset').onclick = () => { if (!twoTap('reset', 'Tap again to reset the routine')) return; state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s })); state.day.idx = 0; save(); render(); };
+  $('#ed-done').onclick = () => { editPlan = null; go('practice'); };
+  $('#ed-reset').onclick = () => {
+    if (!twoTap('reset', 'Tap again to reset the routine')) return;
+    if (sat) state.satSteps = makeSat(state.routine); else state.routine = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s }));
+    if (sat === usesSat()) state.day.idx = 0; save(); render();
+  };
 }
 let tapKey = null, tapT = 0;
 function twoTap(k, msg) { if (tapKey === k && Date.now() - tapT < 3000) { tapKey = null; return true; } tapKey = k; tapT = Date.now(); toast(msg); return false; }
@@ -2071,13 +2128,14 @@ function vSettings(c) {
   $('#st-copy').onclick = async () => { try { await navigator.clipboard.writeText(dump()); toast('Backup copied'); } catch (e) { $('#st-text').value = dump(); toast('Copy the text from the box'); } };
   $('#st-dl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([dump()], { type: 'application/json' })); a.download = 'practice-room-backup-' + dayKey() + '.json'; a.click(); };
   $('#st-pick').onclick = () => $('#st-file').click();
-  const restore = txt => { try { const o = JSON.parse(txt); if (!o || !o.steps) throw 0; localStorage.setItem(KEY, JSON.stringify(o)); location.reload(); } catch (e) { toast('That backup could not be read'); } };
+  const restore = txt => { try { const o = JSON.parse(txt); if (!o || !(o.steps || o.routine)) throw 0; localStorage.setItem(KEY, JSON.stringify(o)); location.reload(); } catch (e) { toast('That backup could not be read'); } };
   $('#st-file').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(restore); };
   $('#st-restore').onclick = () => restore($('#st-text').value);
 }
 
 /* ================= boot ================= */
 ensureDay(); checkAway();
+if (state.day && !state.day.plan) { if (planFor() === 'sat') setPlan('sat'); else state.day.plan = 'main'; }
 go(location.hash.slice(1) || 'practice');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__app = { state, go, render, live, devShade, colors, scaleItems, getScale, beamAbc, scoreScaleRun, despike, get paGuide() { return paGuide; }, quiet, editTime, openMenu };
