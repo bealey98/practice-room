@@ -904,7 +904,9 @@ function mountMetro(el, o) {
   A.Metro.onTick = info => {
     if (metroOwner !== o.key) return;
     const b = $('#mb', el); if (!b) return;
-    if (info.bpm !== getB()) { setB(info.bpm); showB(); }
+    // follow the speed-up ramp as it plays. A tick scheduled before you changed the tempo still carries the old
+    // value (ticks are queued a moment ahead), so only a tick at the metronome's current tempo updates the display.
+    if (info.bpm === A.Metro.bpm && info.bpm !== getB()) { setB(info.bpm); showB(); }
     b.classList.add('flash'); b.classList.toggle('acc', info.beat === 0 && m.accent && m.beats > 1);
     setTimeout(() => b.classList.remove('flash'), 90);
   };
