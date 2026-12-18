@@ -1,0 +1,280 @@
+/* Finger work: a four-drill rotation for left-hand articulation and détaché, alternating day by day with vibrato.
+   Nothing is timed. You play a set for as long as you like and rest when you like; each rest (2 s of quiet) scores
+   the set just played, and any suggestion (a tempo step, another string, the next rhythm) is offered then.
+   Loaded before app.js: everything here that touches the app (state, live, $, ...) runs only when called. */
+(function (root) {
+  const OPEN = { G: 55, D: 62, A: 69, E: 76 };
+  const STRINGS = ['G', 'D', 'A', 'E'];
+  // semitones between fingers 1→2, 2→3, 3→4: which two fingers sit close together
+  const PATS = { '23': [2, 1, 2], '12': [1, 2, 2], '34': [2, 2, 1] };
+  const PAT_LABEL = { '23': '2–3 close', '12': '1–2 close', '34': '3–4 close' };
+  const FIRST = { 1: 2, 3: 5 };          // finger 1 above the open string, by position
+  const LETTERS = 'CDEFGAB', NAT = [0, 2, 4, 5, 7, 9, 11];
+
+  const DRILLS = {
+    1: { name: 'Finger drop', goal: 'Slurred. Crisp drops and clean lifts: the clarity comes from the left hand, not the bow.', metric: 'Settling: how quickly each new note is steady after you leave the last one.' },
+    2: { name: 'Dotted rhythms', goal: 'Separate bows. The finger lands a fraction before the bow changes.', metric: 'Rhythm: long and short notes in proportion (3:1 or 1:3), short notes kept connected.' },
+    3: { name: 'Détaché ladder', goal: 'Separate bows, even semiquavers, upper middle of the bow. Each clean set steps the tempo up.', metric: 'Connection: how much of each note sounds before the next (staccato shows as gaps).' },
+    4: { name: 'String crossings', goal: 'Separate bows across two strings, crisp and unbroken, both strings equally present.', metric: 'Connection and evenness: no gaps, and each note within 3 dB of the bar around it.' }
+  };
+  const SCHRAD = [[1, 2, 3, 2], [1, 3, 2, 3], [1, 4, 3, 4], [1, 3, 2, 3]];
+  const ALTC = [[1, 2, 1, 2], [2, 3, 2, 3], [3, 4, 3, 4], [4, 3, 2, 1]];
+  const CROSS = [['u', 0], ['l', 1], ['u', 0], ['l', 2], ['u', 0], ['l', 3], ['u', 0], ['l', 2]];
+  const PAIRS = { EA: ['E', 'A'], AD: ['A', 'D'], DG: ['D', 'G'] };
+  const RHY = { ls: 'Long–short', sl: 'Short–long', even: 'Even' };
+  const DEF = { str: 'A', pos: 1, pat: '23', slur: 4, rhy: 'ls', cell: 'alt', pair: 'EA' };
+  const TEMPO0 = { 1: 60, 2: 60, 3: 60, 4: 60 };
+
+  // ---------- notes and notation
+  function fingerMidi(str, pos, pat, f) { if (!f) return OPEN[str]; let m = OPEN[str] + FIRST[pos]; for (let i = 0; i < f - 1; i++) m += PATS[pat][i]; return m; }
+  // spell a string's notes so the letters run in steps from the open string (A, B♭, C, D on the G string)
+  function spell(str, pos, pat, f) {
+    const m = fingerMidi(str, pos, pat, f);
+    const li = (LETTERS.indexOf(str) + (f ? (pos === 1 ? f : f + 2) : 0)) % 7;
+    let best = null;
+    for (let oct = 2; oct <= 7; oct++) { const nat = 12 * (oct + 1) + NAT[li], acc = m - nat; if (Math.abs(acc) <= 1) best = { li, oct, acc }; }
+    if (!best) { const pc = ((m % 12) + 12) % 12, k = NAT.indexOf(pc) >= 0 ? NAT.indexOf(pc) : NAT.indexOf(pc - 1); best = { li: k, oct: Math.floor(m / 12) - 1, acc: pc - NAT[k] }; }
+    const L = LETTERS[best.li];
+    const name = best.oct >= 5 ? L.toLowerCase() + "'".repeat(best.oct - 5) : L + ','.repeat(Math.max(0, 4 - best.oct));
+    return { midi: m, abc: (best.acc > 0 ? '^' : best.acc < 0 ? '_' : '') + name, f };
+  }
+  // the drill's notes in order (one repeat of the pattern) and the distinct pitches it uses
+  function notesOf(drill, o) {
+    let seq;
+    if (drill === 4) { const [u, l] = PAIRS[o.pair]; seq = CROSS.map(([w, f]) => spell(w === 'u' ? u : l, 1, o.pat, f)); seq = seq.concat(seq); }
+    else { const cells = drill === 1 || (drill === 3 && o.cell === 'sch') ? SCHRAD : ALTC; seq = cells.flat().map(f => spell(o.str, o.pos, o.pat, f)); }
+    const pitches = [...new Set(seq.map(n => n.midi))].sort((a, b) => a - b);
+    return { seq, pitches };
+  }
+  function abcOf(drill, o) {
+    const { seq } = notesOf(drill, o), seen = new Set();
+    // finger numbers on a note's first appearance; an accidental only the first time in the bar (each letter has one
+    // pitch throughout a drill)
+    let barAcc = new Set();
+    const nt = (n, len) => {
+      const fing = seen.has(n.midi) ? '' : `!${n.f}!`; seen.add(n.midi);
+      const acc = n.abc.match(/^[\^_=]*/)[0], bare = n.abc.slice(acc.length), shown = acc && !barAcc.has(bare) ? n.abc : bare;
+      if (acc) barAcc.add(bare);
+      return fing + shown + (len > 1 ? len : '');
+    };
+    let body = '';
+    const where = drill === 4 ? `${PAIRS[o.pair][0]} and ${PAIRS[o.pair][1]} strings` : `${o.str} string, ${o.pos === 1 ? '1st' : '3rd'} position`;
+    if (drill === 1) {
+      for (let i = 0; i < 16; i += o.slur) { const g = seq.slice(i, i + o.slur); body += '(' + g.map((n, j) => nt(n, 1) + (j % 4 === 3 && j < g.length - 1 ? ' ' : '')).join('') + ') '; }
+    } else if (drill === 2 && o.rhy !== 'even') {
+      for (let i = 0; i < 16; i += 2) { const [a, b] = [seq[i], seq[i + 1]]; body += (o.rhy === 'ls' ? nt(a, 3) + nt(b, 1) : nt(a, 1) + nt(b, 3)) + ' '; if (i === 6) { body += '| '; barAcc = new Set(); } }
+    } else {
+      for (let i = 0; i < 16; i++) body += nt(seq[i], 1) + (i % 4 === 3 ? ' ' : '');
+    }
+    return `X:1\nL:1/16\nM:4/4\nK:C\n|:"^${where}"${body.trim()}:|\n`;
+  }
+
+  // ---------- analysis (pure: frames are {t, midi, rms}, oldest first)
+  const med = a => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
+  // e = the length of one semiquaver at the tempo set (s)
+  function segment(fr, P, e) {
+    const lab = fr.map(d => { if (d.midi == null) return null; let bi = -1, bd = 0.6; P.forEach((p, i) => { const dd = Math.abs(d.midi - p); if (dd < bd) { bd = dd; bi = i; } }); return bi; });
+    let notes = [], cur = null, gap = 0;
+    const close = () => { if (cur) notes.push(cur); cur = null; };
+    for (let i = 0; i < fr.length; i++) {
+      const l = lab[i];
+      if (l == null || l < 0) { if (cur && ++gap >= 3) close(); continue; }
+      if (cur && l === cur.l) { cur.i1 = i; gap = 0; continue; }
+      close(); cur = { l, i0: i, i1: i }; gap = 0;
+    }
+    close();
+    // the same note twice with separate bows: split at a clear dip in level (a bow change) inside a too-long note
+    const out = [];
+    for (const n of notes) {
+      let parts = [n];
+      for (let pass = 0; pass < 3; pass++) {
+        const next = [];
+        for (const q of parts) {
+          const dur = fr[q.i1].t - fr[q.i0].t;
+          if (dur < 1.5 * e) { next.push(q); continue; }
+          let mi = -1, mv = Infinity;
+          for (let i = q.i0 + 1; i < q.i1; i++) { const t = fr[i].t; if (t - fr[q.i0].t < 0.3 * e || fr[q.i1].t - t < 0.3 * e) continue; if (fr[i].rms < mv) { mv = fr[i].rms; mi = i; } }
+          if (mi < 0) { next.push(q); continue; }
+          let a = 0, b = 0; for (let i = q.i0; i < mi; i++) a = Math.max(a, fr[i].rms); for (let i = mi + 1; i <= q.i1; i++) b = Math.max(b, fr[i].rms);
+          if (mv < 0.65 * Math.min(a, b)) next.push({ l: q.l, i0: q.i0, i1: mi - 1 }, { l: q.l, i0: mi + 1, i1: q.i1 }); else next.push(q);
+        }
+        if (next.length === parts.length) break; parts = next;
+      }
+      out.push(...parts);
+    }
+    return out.filter(n => n.i1 - n.i0 >= 1 || fr[n.i1].t - fr[n.i0].t >= 0.25 * e).map(n => {
+      const v = []; for (let i = n.i0; i <= n.i1; i++) if (fr[i].midi != null) v.push(fr[i].midi);
+      let pk = 0; for (let i = n.i0; i <= n.i1; i++) pk = Math.max(pk, fr[i].rms);
+      return { ...n, on: fr[n.i0].t, end: fr[n.i1].t, midi: med(v), pitch: P[n.l], peak: pk };
+    });
+  }
+  // from leaving one note (its last steady reading) to the first of three steady readings (±15¢) of the next
+  function settling(fr, notes, fingerOf) {
+    const out = [];
+    for (let k = 1; k < notes.length; k++) {
+      const a = notes[k - 1], b = notes[k];
+      if (a.l === b.l || b.on - a.end > 0.15) continue;
+      let j = a.i1; while (j > a.i0 && !(fr[j].midi != null && Math.abs(fr[j].midi - a.midi) < 0.4)) j--;
+      const dep = fr[Math.min(j + 1, fr.length - 1)].t;
+      let s = -1;
+      for (let i = b.i0; i <= b.i1 - 2; i++) { let ok = true; for (let q = i; q < i + 3; q++) if (fr[q].midi == null || Math.abs(fr[q].midi - b.midi) > 0.15) { ok = false; break; } if (ok) { s = i; break; } }
+      if (s < 0) continue;
+      out.push({ pair: `${fingerOf(a.pitch)}→${fingerOf(b.pitch)}`, ms: Math.max(0, (fr[s].t - dep) * 1000) });
+    }
+    return out;
+  }
+  // per note: share of the time until the next note at which the sound is within 18 dB of that note's peak
+  function duty(fr, notes, e, slots) {
+    const out = [];
+    for (let k = 0; k + 1 < notes.length; k++) {
+      const a = notes[k], b = notes[k + 1], span = b.on - a.on;
+      if (span > 2.5 * e * (slots ? Math.max(...slots) : 1) || span <= 0) continue;
+      let pk = 0, n = 0, on = 0;
+      for (let i = a.i0; i < b.i0; i++) pk = Math.max(pk, fr[i].rms);
+      for (let i = a.i0; i < b.i0; i++) { n++; if (fr[i].rms >= pk * 0.126) on++; }
+      if (n >= 2) out.push(on / n);
+    }
+    return out;
+  }
+  // inter-onset ratios: dotted pairs (target 3 or 1/3) or neighbouring even notes (target 1)
+  // beats: metronome beat times on the same clock as the frames (when it was running), which settle which note of each
+  // pair is the first: a pair starts on a beat
+  function rhythm(notes, e, rhy, beats) {
+    const ioi = []; for (let k = 0; k + 1 < notes.length; k++) ioi.push(notes[k + 1].on - notes[k].on);
+    const beat = 4 * e;
+    if (rhy === 'even') {
+      const r = []; for (let k = 0; k + 1 < ioi.length; k++) if (ioi[k] > 0.4 * e && ioi[k] < 2 * e && ioi[k + 1] > 0.4 * e && ioi[k + 1] < 2 * e) r.push(ioi[k] / ioi[k + 1]);
+      return { target: 1, tol: 0.10, ratios: r };
+    }
+    const target = rhy === 'ls' ? 3 : 1 / 3;
+    // In each unbroken run, take every other pair of intervals, choosing whichever alternation fits the rhythm better.
+    // Two notes heard as one (the same pitch twice with no audible bow change) still count as two places in the run,
+    // so the alternation carries on past them; a gap or a stray note ends the run. Runs too short to tell which way
+    // round they go are left out.
+    const ratios = []; let run = [], ons = [];
+    const offBeat = t => { if (!beats || !beats.length) return null; let d = Infinity; for (const b of beats) d = Math.min(d, Math.abs(t - b)); return d < 2 * beat ? d : null; };
+    const flush = () => {
+      const cand = [];
+      for (const ph of [0, 1]) {
+        const r = [], off = []; for (let k = ph; k + 1 < run.length; k += 2) { if (run[k] != null && run[k + 1] != null) r.push(run[k] / run[k + 1]); if (ons[k] != null) { const d = offBeat(ons[k]); if (d != null) off.push(d); } }
+        const sc = r.reduce((s, x) => s - Math.abs(Math.log(x / target)), 0) / Math.max(1, r.length);
+        if (r.length >= 2) cand.push({ sc, r, off: off.length >= 2 ? off.reduce((a, b) => a + b, 0) / off.length : null });
+      }
+      // with the beat known, the pair that starts on it; otherwise whichever reading fits the rhythm better
+      const best = cand.length === 2 && cand[0].off != null && cand[1].off != null ? (cand[0].off <= cand[1].off ? cand[0] : cand[1]) : cand.sort((a, b) => b.sc - a.sc)[0];
+      if (best) ratios.push(...best.r); run = []; ons = [];
+    };
+    for (let k = 0; k < ioi.length; k++) {
+      const x = ioi[k] / e;
+      if (x >= 0.5 && x <= 3.9) { run.push(ioi[k]); ons.push(notes[k].on); }
+      else if (x > 3.4 && x <= 4.8) { run.push(null, null); ons.push(notes[k].on, null); }
+      else flush();
+    }
+    flush();
+    const keep = ratios.filter(x => x > 0.08 && x < 12);
+    return { target, tol: 0.15, ratios: keep };
+  }
+  const within = (x, target, tol) => Math.abs(Math.log(x / target)) <= Math.log(1 + tol);
+
+  // score one set
+  function scoreSet(frames, drill, o, bpm, beats) {
+    const e = 60 / bpm / 4, { pitches } = notesOf(drill, o);
+    const fr = typeof despike === 'function' ? despike(frames) : frames;
+    const notes = segment(fr, pitches, e);
+    if (notes.length < 8) return null;
+    const fingerOf = p => { const { seq } = notesOf(drill, o); const n = seq.find(x => x.midi === p); return n ? n.f : '?'; };
+    const R = { drill, bpm, n: notes.length, opts: { ...o } };
+    R.inTune = Math.round(100 * notes.filter(n => Math.abs(n.midi - n.pitch) <= 0.2).length / notes.length);
+    // even notes' spacing: two notes heard as one, or a pause, left out
+    const ioi = []; for (let k = 0; k + 1 < notes.length; k++) { const d = notes[k + 1].on - notes[k].on; if (d > 0.6 * e && d < 1.5 * e) ioi.push(d); }
+    const even = drill !== 2 || o.rhy === 'even';
+    if (even && ioi.length >= 6) {
+      const tr = ioi.slice().sort((a, b) => a - b).slice(Math.floor(ioi.length * 0.1), Math.ceil(ioi.length * 0.9));
+      R.played = Math.round(60 / (4 * tr.reduce((a, b) => a + b, 0) / tr.length));   // a trimmed mean: readings come in frame-sized steps
+      const m = ioi.reduce((a, b) => a + b, 0) / ioi.length, sd = Math.sqrt(ioi.reduce((a, b) => a + (b - m) ** 2, 0) / ioi.length);
+      R.jitter = Math.round(100 * sd / m);
+    }
+    if (drill === 1) {
+      const s = settling(fr, notes, fingerOf);
+      if (s.length >= 4) {
+        R.settle = Math.round(med(s.map(x => x.ms)));
+        const by = {}; s.forEach(x => (by[x.pair] = by[x.pair] || []).push(x.ms));
+        const pairs = Object.entries(by).filter(([, v]) => v.length >= 3).map(([p, v]) => ({ p, ms: Math.round(med(v)) })).sort((a, b) => b.ms - a.ms);
+        if (pairs.length) R.slowest = pairs[0];
+        R.pairs = pairs;
+      }
+    }
+    if (drill >= 2) {
+      const d = duty(fr, notes, e, drill === 2 && o.rhy !== 'even' ? [3] : null);
+      if (d.length >= 4) R.duty = Math.round(100 * d.reduce((a, b) => a + b, 0) / d.length);
+    }
+    if (drill === 2) {
+      const r = rhythm(notes, e, o.rhy, beats);
+      if (r.ratios.length >= 3) { R.ratio = +med(r.ratios).toFixed(2); R.sync = Math.round(100 * r.ratios.filter(x => within(x, r.target, r.tol)).length / r.ratios.length); R.target = r.target; }
+    }
+    if (drill === 4) {
+      const db = notes.map(n => 20 * Math.log10(n.peak + 1e-9)), ok = [], dev = [];
+      for (let k = 4; k < db.length; k++) { const w = db.slice(Math.max(0, k - 16), k), avg = w.reduce((a, b) => a + b, 0) / w.length; dev.push(db[k] - avg); ok.push(Math.abs(db[k] - avg) <= 3); }
+      if (ok.length >= 6) {
+        R.even = Math.round(100 * ok.filter(Boolean).length / ok.length);
+        const m = db.reduce((a, b) => a + b, 0) / db.length; R.spread = +Math.sqrt(db.reduce((a, b) => a + (b - m) ** 2, 0) / db.length).toFixed(1);
+        // which string sits under the other
+        const [u, l] = PAIRS[o.pair], up = notes.map((n, k) => ({ db: db[k], u: n.pitch === OPEN[u] })), mu = up.filter(x => x.u), ml = up.filter(x => !x.u);
+        if (mu.length >= 3 && ml.length >= 3) { const a = mu.reduce((s, x) => s + x.db, 0) / mu.length, b = ml.reduce((s, x) => s + x.db, 0) / ml.length; R.weak = Math.abs(a - b) >= 2.5 ? { str: a < b ? u : l, db: +Math.abs(a - b).toFixed(1) } : null; }
+      }
+    }
+    return R;
+  }
+
+  // what the set says, and what to try next (offered, never forced)
+  function verdict(R, hist, o) {
+    const out = { chips: [], tip: '' };
+    const chip = (label, val, good) => out.chips.push({ label, val, cls: good == null ? '' : good ? 'ok' : 'warn' });
+    if (R.played) chip('Tempo', `${R.played} bpm`);
+    if (R.drill === 1) {
+      if (R.settle != null) chip('Settling', `${R.settle} ms`, R.settle <= 50);
+      chip('In tune', `${R.inTune}%`, R.inTune >= 90);
+      if (R.slowest) { const [a, b] = R.slowest.p.split('→').map(Number); out.tip = `Slowest change: ${R.slowest.p} (${b > a ? 'drop' : 'lift'}), ${R.slowest.ms} ms. ${b > a ? `Let ${b} fall from the knuckle, already shaped.` : `Lift ${a} cleanly and quickly, so ${b} speaks at once.`}`; }
+    }
+    if (R.drill === 2) {
+      if (R.sync != null) chip(R.target === 1 ? 'Even' : 'Rhythm', `${R.sync}%`, R.sync >= 80);
+      if (R.ratio != null && R.target !== 1) chip('Ratio', R.ratio >= 1 ? `${R.ratio.toFixed(1)} : 1` : `1 : ${(1 / R.ratio).toFixed(1)}`, within(R.ratio, R.target, 0.15));
+      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 80);
+      chip('In tune', `${R.inTune}%`, R.inTune >= 90);
+      if (R.duty != null && R.duty < 80) out.tip = 'Short notes are clipping: keep the bow moving into each one.';
+      else if (R.ratio != null && R.target !== 1 && (R.ratio - 1) * (R.target - 1) < 0) out.tip = R.target > 1 ? 'That came out short–long: the long note goes on the beat.' : 'That came out long–short: the short note goes on the beat.';
+      else if (R.ratio != null && R.target !== 1 && !within(R.ratio, R.target, 0.15)) out.tip = R.target > 1 ? (R.ratio < 3 ? 'The long notes are a touch short: hang on to them.' : 'The short notes are getting squeezed: give them a little more time.') : (R.ratio > 1 / 3 ? 'The short notes are a touch long: snap them.' : 'The short notes are rushed: let them speak.');
+      const sameRhy = hist.filter(h => h.drill === 2 && h.opts.rhy === o.rhy && h.sync >= 80 && (h.duty == null || h.duty >= 80)).length + (R.sync >= 80 && (R.duty == null || R.duty >= 80) ? 1 : 0);
+      if (!out.tip && sameRhy >= 2 && o.rhy !== 'even') out.tip = `Two good sets ${RHY[o.rhy].toLowerCase()}: ${o.rhy === 'ls' ? 'try short–long' : 'try even semiquavers'} when you're ready.`;
+    }
+    if (R.drill === 3) {
+      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 85);
+      chip('In tune', `${R.inTune}%`, R.inTune >= 90);
+      if (R.jitter != null) chip('Steady', `±${R.jitter}%`, R.jitter <= 10);
+    }
+    if (R.drill === 4) {
+      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 85);
+      if (R.even != null) chip('Even', `${R.even}%`, R.even >= 80);
+      chip('In tune', `${R.inTune}%`, R.inTune >= 90);
+      if (R.weak) out.tip = `The ${R.weak.str} string sits ${R.weak.db} dB under the other: carry the weight through the crossing.`;
+      else if (R.duty != null && R.duty < 85) out.tip = 'Gaps at the crossings: keep the bow on the string and move from the elbow.';
+    }
+    if (!out.tip && R.drill !== 3) {
+      const same = hist.filter(h => h.drill === R.drill && (R.drill === 4 ? h.opts.pair === o.pair : h.opts.str === o.str)).length + 1;
+      if (same >= 2) out.tip = R.drill === 4 ? `Another pair? Try ${nextPair(o.pair).replace(/(.)(.)/, '$1–$2')}.` : `Another string? Try the ${nextStr(o.str)} string.`;
+    }
+    return out;
+  }
+  const nextStr = s => ({ A: 'D', D: 'E', E: 'G', G: 'A' })[s];
+  const nextPair = p => ({ EA: 'AD', AD: 'DG', DG: 'EA' })[p];
+  // the détaché ladder: +4 after a clean set, −4 if the strokes got short, otherwise hold
+  function ladder(R, metroBpm) {
+    const withMetro = !R.played || !metroBpm || Math.abs(R.played - metroBpm) / metroBpm <= 0.06;
+    if (R.duty != null && R.duty < 75) return { d: -4, msg: 'Strokes are getting short: smaller stroke, keep the hair in the string.' };
+    if (R.duty >= 85 && R.inTune >= 90 && (R.jitter == null || R.jitter <= 10) && withMetro) return { d: 4, clean: true, msg: 'Clean set.' };
+    const why = !withMetro ? `you were at ${R.played}, not with the metronome` : R.inTune < 90 ? `in tune ${R.inTune}%` : R.jitter > 10 ? `unsteady (±${R.jitter}%)` : R.duty < 85 ? `connected ${R.duty}%` : 'not enough heard';
+    return { d: 0, msg: `Holding the tempo: ${why}.` };
+  }
+
+  root.FW = { DRILLS, DEF, TEMPO0, RHY, PAIRS, PAT_LABEL, STRINGS, notesOf, abcOf, segment, settling, duty, rhythm, scoreSet, verdict, ladder, fingerMidi, spell };
+})(typeof window !== 'undefined' ? window : globalThis);

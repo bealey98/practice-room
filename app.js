@@ -36,6 +36,7 @@ const KINDS = {
   tone:    { label: 'Tone shapes', tools: { metro: false, drone: false } },
   basic:   { label: 'Metronome practice', tools: { metro: true, drone: false } },
   vibrato: { label: 'Vibrato', tools: { metro: true, trace: false }, dailyTempo: 120 },
+  fingers: { label: 'Finger work', tools: { metro: true, trace: false } },
   scales:  { label: 'Scales and arpeggios', tools: { drone: true, trace: false, metro: false } },
   study:   { label: 'Étude / study', tools: { metro: false, drone: false, trace: false } },
   drone:   { label: 'Drone work', tools: { drone: true, trace: false, metro: false } },
@@ -134,10 +135,45 @@ function makeSat(main) {
 if (!state.routine) state.routine = state.steps;
 delete state.steps;
 if (!state.satV) { state.satSteps = makeSat(state.routine); state.satOn = true; state.satV = 1; }
+// Finger work joins the routine alternating with vibrato: the two share an 'alt' group and each day uses one of them.
+if (!state.fwV) {
+  const vi = state.routine.findIndex(x => x.kind === 'vibrato');
+  if (vi >= 0) { const v = state.routine[vi]; v.alt = 'vib'; state.routine.splice(vi + 1, 0, { id: uid(), name: 'Finger work', min: v.min, kind: 'fingers', note: '', alt: 'vib' }); }
+  state.fwV = 1;
+}
+state.fw = Object.assign({ next: 1, maxClean: null, opts: {}, log: [] }, state.fw);
 const usesSat = () => !!(state.day && state.day.plan === 'sat' && state.satSteps && state.satSteps.length);
+// which member of an alternating group is in today's routine
+function altPick(base, g) {
+  const ms = base.filter(x => x.alt === g); if (ms.length < 2) return ms[0] && ms[0].id;
+  const want = state.day && state.day.alt && state.day.alt[g];
+  return ms.some(x => x.id === want) ? want : ms[0].id;
+}
+const altGroups = base => [...new Set(base.filter(x => x.alt).map(x => x.alt))].filter(g => base.filter(x => x.alt === g).length > 1);
+// a new day takes the next member of each group after the one used last time
+function pickAlts() {
+  const d = state.day; d.alt = d.alt || {}; state.altLast = state.altLast || {};
+  for (const g of altGroups(state.routine)) {
+    const ms = state.routine.filter(x => x.alt === g), last = ms.findIndex(x => x.id === state.altLast[g]);
+    // the first time, the newcomer (finger work) goes first
+    d.alt[g] = last < 0 ? (ms.find(x => x.kind === 'fingers') || ms[0]).id : ms[(last + 1) % ms.length].id; state.altLast[g] = d.alt[g];
+  }
+}
+// swap today's member of a group, keeping your place
+function swapAlt(g) {
+  const d = state.day, cur = curStep(), was = d.running, ms = state.routine.filter(x => x.alt === g);
+  pauseTimer();
+  const i = ms.findIndex(x => x.id === altPick(state.routine, g)), nx = ms[(i + 1) % ms.length];
+  d.alt = d.alt || {}; d.alt[g] = nx.id; state.altLast = state.altLast || {}; state.altLast[g] = nx.id;
+  let j = cur ? state.steps.findIndex(x => x.id === cur.id) : -1;
+  if (j < 0 && cur && cur.alt === g) j = state.steps.findIndex(x => x.id === nx.id);
+  d.idx = j >= 0 ? j : Math.max(0, state.steps.findIndex(x => !prog(x.id).done));
+  if (was) startTimer();
+  save();
+}
 Object.defineProperty(state, 'steps', {
   enumerable: false, configurable: true,
-  get() { return usesSat() ? state.satSteps : state.routine; },
+  get() { const base = usesSat() ? state.satSteps : state.routine; return base.some(x => x.alt) ? base.filter(x => !x.alt || altPick(base, x.alt) === x.id) : base; },
   set(v) { if (usesSat()) state.satSteps = v; else state.routine = v; }
 });
 state.sight = Object.assign({ grade: 3, played: {} }, state.sight);
@@ -194,6 +230,7 @@ function ensureDay() {
     if (rec.some(r => r.el > 0 || r.done)) { state.history.unshift({ date: state.day.date, steps: rec }); state.history = state.history.slice(0, 120); }
   }
   state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
+  pickAlts();
   save();
   return true;
 }
@@ -392,6 +429,7 @@ function openMenu() {
     <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><span>${esc(s.name)}</span><button class="t" data-et="${i}" aria-label="Set the time for ${esc(s.name)}">${fmt(elapsed(s))} / ${s.min}m</button></li>`).join('')}</ol>
     <p class="muted small" style="margin:2px 10px 0">Tap a time to set it yourself, e.g. for practice done in another app.</p>
     <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit routine</button>
+      ${altGroups(usesSat() ? state.satSteps : state.routine).map(g => { const base = usesSat() ? state.satSteps : state.routine, ms = base.filter(x => x.alt === g), i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length]; return `<button class="ghost small" data-swap="${g}">${esc(nx.name)} instead today</button>`; }).join('')}
       ${state.satSteps && state.satSteps.length ? `<button class="ghost small" id="mn-plan">${usesSat() ? 'Use the full routine today' : 'Use the Saturday routine today'}</button>` : ''}</div>
     <h4>Tools</h4>
     <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="settings">${I.gear}Settings</button></div>
@@ -400,6 +438,7 @@ function openMenu() {
   $$('[data-r]', m).forEach(b => b.onclick = () => go(b.dataset.r));
   $$('.mlist li', m).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
   $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); editTime(b.closest('li'), state.steps[+b.dataset.et]); });
+  $$('[data-swap]', m).forEach(b => b.onclick = () => { stopStepAudio(); swapAlt(b.dataset.swap); toast(`${curStep().name} today`); go('practice'); });
   const pl = $('#mn-plan', m); if (pl) pl.onclick = () => { stopStepAudio(); setPlan(usesSat() ? 'main' : 'sat'); toast(usesSat() ? 'Saturday routine for today' : 'Full routine for today'); go('practice'); };
 }
 // set a section's time by hand: minutes (and optionally seconds), and whether it's done
@@ -463,7 +502,8 @@ function vPractice(c) {
   if (st.kind === 'scales') main += '<div class="panel" id="m-scales"></div>';
   if (st.kind === 'pieces') main += '<div class="panel" id="m-pieces"></div>';
   if (st.kind === 'sight') main += '<div class="panel" id="m-sight"></div>';
-  const hasMain = ['tone', 'scales', 'pieces', 'sight'].includes(st.kind);
+  if (st.kind === 'fingers') main += '<div class="panel" id="m-fingers"></div>';
+  const hasMain = ['tone', 'scales', 'pieces', 'sight', 'fingers'].includes(st.kind);
   if (!hasMain && !on.length) main += `<div class="hero"><div><div class="big tm ok" id="hero-tm">0:00</div><p class="muted">of ${fmtMin(st.min)}</p></div></div>`;
   const order = ['metro', 'drone', 'trace'].filter(t => on.includes(t));
   // wide landscape: the step's main thing on the left, tools stacked in a column on the right, all on one screen.
@@ -487,7 +527,8 @@ function vPractice(c) {
   if (st.kind === 'sight') mountSight($('#m-sight'), st);
   if (st.kind === 'scales') mountScalesStep($('#m-scales'), ctx, st);
   if (st.kind === 'pieces') mountPieces($('#m-pieces'), st);
-  if (on.includes('metro')) mountMetro($('#p-metro'), { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
+  if (st.kind === 'fingers') mountFingers($('#m-fingers'), st);
+  if (on.includes('metro')) mountMetro($('#p-metro'), st.kind === 'fingers' ? { key: 'fw' + fwDrill(), def: FW.TEMPO0[fwDrill()] } : { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
   if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
   if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: !!staged, compact: !!staged && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: st.kind !== 'scales' && st.kind !== 'vibrato' });
   // tool switches along the bottom
@@ -2002,6 +2043,116 @@ function editFinger(D, i, after) {
 }
 
 /* ================= pieces ================= */
+/* ================= finger work ================= */
+// today's drill: the next in the rotation, unless you pick another
+function fwDrill() { const d = state.day; if (!d.fwDrill) d.fwDrill = state.fw.next || 1; return d.fwDrill; }
+function fwSummary(e) {
+  const S = e.sets, mid = a => { a = a.filter(x => x != null).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null; };
+  if (e.drill === 1) { const v = mid(S.map(x => x.settle)); return v != null ? `settling ${v} ms` : `${S.length} sets`; }
+  if (e.drill === 2) { const v = mid(S.map(x => x.sync)); return v != null ? `rhythm ${v}%` : `${S.length} sets`; }
+  if (e.drill === 3) { const c = S.filter(x => x.ladder > 0).map(x => x.bpm); return c.length ? `clean up to ${Math.max(...c)} bpm` : `${S.length} sets, none clean yet`; }
+  const v = mid(S.map(x => x.even)); return v != null ? `even ${v}%` : `${S.length} sets`;
+}
+function mountFingers(el, st) {
+  const drill = fwDrill(), D = FW.DRILLS[drill], key = 'fw' + drill;
+  const o = Object.assign({}, FW.DEF, state.fw.opts);
+  // the crossings drill starts each day 8 below the ladder's best clean tempo
+  if (drill === 4 && state.fw.maxClean && !state.day.fw4) { state.tempo.fw4 = Math.max(40, state.fw.maxClean - 8); state.day.fw4 = true; save(); }
+  const bpmNow = () => state.tempo[key] || FW.TEMPO0[drill];
+  const sets = (state.day.fwSets = state.day.fwSets || []);
+  const seg = (k, vals, labels) => `<div><div class="lbl">${{ str: 'String', pos: 'Position', pat: 'Fingers', slur: 'Slur', rhy: 'Rhythm', cell: 'Pattern', pair: 'Strings' }[k]}</div><div class="seg-ctl" data-k="${k}">${vals.map((v, i) => `<button data-v="${v}" class="${String(o[k]) === String(v) ? 'on' : ''}">${labels ? labels[i] : v}</button>`).join('')}</div></div>`;
+  const opts = () => {
+    const pos = seg('pos', [1, 3], ['1st', '3rd']), str = seg('str', FW.STRINGS), pat = seg('pat', ['23', '12', '34'], ['2–3', '1–2', '3–4']);
+    if (drill === 1) return str + pos + pat + seg('slur', [4, 8]);
+    if (drill === 2) return str + pos + pat + seg('rhy', ['ls', 'sl', 'even'], ['Long–short', 'Short–long', 'Even']);
+    if (drill === 3) return str + pos + pat + seg('cell', ['alt', 'sch'], ['Alternating', 'Schradieck']);
+    return seg('pair', ['EA', 'AD', 'DG'], ['E–A', 'A–D', 'D–G']) + pat;
+  };
+  const last = state.fw.log.find(x => x.drill === drill && x.date !== state.day.date);
+  el.innerHTML = `<div class="seg-ctl fw-drills" id="fw-d">${[1, 2, 3, 4].map(k => `<button data-v="${k}" class="${k === drill ? 'on' : ''}">${k} · ${FW.DRILLS[k].name}</button>`).join('')}</div>
+    <p class="muted small" style="margin:10px 0 6px">${D.goal}</p>
+    <div class="row fw-opts" style="gap:10px 14px;flex-wrap:wrap;align-items:flex-end">${opts()}</div>
+    <div class="fw-score" id="fw-score"></div>
+    <div id="fw-mic"></div>
+    <div class="fw-res" id="fw-res"></div>
+    <ol class="fw-sets" id="fw-sets"></ol>
+    <p class="muted small" style="margin:6px 0 0">${D.metric}${last ? ` Last time (${new Date(last.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}): ${fwSummary(last)}.` : ''}</p>`;
+  const drawScore = () => {
+    const box = $('#fw-score', el), w = box.clientWidth || 700;
+    try { ABCJS.renderAbc(box, FW.abcOf(drill, o), { responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.2 : 1.05, add_classes: true, foregroundColor: 'currentColor', wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: 2 }, paddingtop: 4, paddingbottom: 4 }); }
+    catch (e) { box.textContent = 'The pattern could not be drawn.'; }
+  };
+  drawScore();
+  $$('#fw-d button', el).forEach(b => b.onclick = () => { const v = +b.dataset.v; if (v === drill) return; if (A.Metro.on && metroOwner === key) A.Metro.stop(); state.day.fwDrill = v; save(); render(); });
+  $$('.fw-opts .seg-ctl', el).forEach(g => g.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; const k = g.dataset.k; let v = b.dataset.v;
+    if (k === 'pos' || k === 'slur') v = +v;
+    o[k] = state.fw.opts[k] = v;
+    if (k === 'pos') o.pat = state.fw.opts.pat = v === 1 ? '23' : '34';   // the usual shape in each position
+    save();
+    $('.fw-opts', el).innerHTML = opts(); $$('.fw-opts .seg-ctl', el).forEach(x => x.onclick = g.onclick);
+    drawScore();
+  });
+  if (!A.Mic.running) micGate($('#fw-mic', el), () => {});
+  const res = $('#fw-res', el);
+  const idle = () => { res.innerHTML = `<p class="muted small" style="margin:0">Play when you’re ready, for as long as you like. Rest whenever you want: a pause of a couple of seconds scores the set you just played.</p>`; };
+  const drawSets = () => {
+    const mine = sets.filter(x => x.drill === drill);
+    $('#fw-sets', el).innerHTML = mine.length < 2 ? '' : mine.slice(-6).map((R, i, a) => { const n = mine.length - a.length + i + 1, v = FW.verdict(R, [], R.opts); return `<li><span class="muted">Set ${n} · ${R.bpm}</span> ${v.chips.filter(c => c.label !== 'Tempo').map(c => `<span class="${c.cls}">${c.label} ${c.val}</span>`).join(' · ')}</li>`; }).join('');
+  };
+  const show = (R, v, n) => {
+    res.innerHTML = `<div class="fw-head">Set ${n} <span class="muted">· ${R.bpm} bpm${R.metro ? '' : ' (metronome off)'}</span></div>
+      <div class="fw-chips">${v.chips.map(c => `<span class="fw-m ${c.cls}"><span>${c.label}</span><b>${c.val}</b></span>`).join('')}</div>
+      ${v.tip ? `<p class="fw-tip">${esc(v.tip)}</p>` : ''}`;
+  };
+  if (sets.some(x => x.drill === drill)) { const mine = sets.filter(x => x.drill === drill), R = mine[mine.length - 1]; show(R, FW.verdict(R, mine.slice(0, -1), R.opts), mine.length); } else idle();
+  drawSets();
+  // sets: start after 0.3 s of playing, end after 2 s of quiet
+  const S = { on: false, buf: [], lastT: 0, lastV: 0, firstV: 0, beats: [] };
+  const voicedF = d => d.midi != null && d.rms > A.Mic.thresh * 1.6;
+  const finish = () => {
+    const frames = S.buf.filter(x => x.t <= S.lastV + 0.15); S.on = false; S.buf = []; S.firstV = 0;
+    for (const b of A.Metro.beatLog) if (!S.beats.includes(b.t)) S.beats.push(b.t);
+    const n = sets.filter(x => x.drill === drill).length + 1;
+    if (frames.length < 2 || frames[frames.length - 1].t - frames[0].t < 3) { res.innerHTML = `<p class="muted small" style="margin:0">That was too short to score. Sets of ten seconds or more give a useful reading.</p>`; return; }
+    const metro = A.Metro.on && metroOwner === key, bpm = metro ? A.Metro.bpm : bpmNow();
+    // beats as the mic would hear them (the metronome's own times plus the mic's delay), to tell long–short from short–long
+    const lagS = A.Mic.lag ? A.Mic.lag() : 0, beats = metro ? S.beats.map(t => t + lagS) : null;
+    const R = FW.scoreSet(frames, drill, o, bpm, beats);
+    if (!R) { res.innerHTML = `<p class="muted small" style="margin:0">Not enough of the pattern heard to score that set. Check the string and fingers above match what you’re playing.</p>`; return; }
+    R.metro = metro;
+    const v = FW.verdict(R, sets.filter(x => x.drill === drill), o);
+    if (drill === 3) {
+      const L = FW.ladder(R, metro ? bpm : null);
+      R.ladder = L.d; if (L.clean) state.fw.maxClean = Math.max(state.fw.maxClean || 0, bpm);
+      if (L.d) { const nb = clamp(bpm + L.d, 30, 300); state.tempo[key] = nb; if (metro) A.Metro.bpm = nb; const mp = $('#p-metro'); if (mp && mp._redraw) mp._redraw(); }
+      v.tip = L.msg + (L.d ? ` Next set: ${clamp(bpm + L.d, 30, 300)} bpm.` : '');
+    }
+    sets.push(R);
+    let lg = state.fw.log.find(x => x.date === state.day.date && x.drill === drill);
+    if (!lg) { lg = { date: state.day.date, drill, sets: [] }; state.fw.log.unshift(lg); state.fw.log = state.fw.log.slice(0, 60); }
+    lg.sets.push({ bpm: R.bpm, played: R.played, settle: R.settle, slowest: R.slowest && R.slowest.p, sync: R.sync, ratio: R.ratio, duty: R.duty, even: R.even, inTune: R.inTune, ladder: R.ladder, opts: R.opts });
+    state.fw.next = drill % 4 + 1;
+    save(); show(R, v, n); drawSets();
+  };
+  const loop = setInterval(() => {
+    if (!A.Mic.running) return;
+    const fresh = []; for (let i = live.length - 1; i >= 0 && live[i].t > S.lastT; i--) fresh.push(live[i]);
+    fresh.reverse(); if (fresh.length) S.lastT = fresh[fresh.length - 1].t;
+    for (const d of fresh) {
+      const v = voicedF(d);
+      if (S.on) { S.buf.push(d); if (v) S.lastV = d.t; continue; }
+      if (v) {
+        if (!S.firstV || d.t - S.lastV > 0.3) S.firstV = d.t;
+        S.lastV = d.t;
+        if (d.t - S.firstV >= 0.3) { S.on = true; S.beats = []; S.buf = live.filter(x => x.t >= S.firstV - 0.1 && x.t <= d.t); res.innerHTML = `<p class="muted small" style="margin:0">Set ${sets.filter(x => x.drill === drill).length + 1} · listening…</p>`; }
+      }
+    }
+    if (S.on) for (const b of A.Metro.beatLog) if (b.t >= S.firstV - 2 && !S.beats.includes(b.t)) S.beats.push(b.t);
+    if (S.on && (A.getCtx().currentTime - S.lastV > 2 || S.buf.length > 60 * 240)) finish();
+  }, 100);
+  cleanup.push(() => clearInterval(loop));
+}
 function mountPieces(el, st) {
   let editing = false;
   const draw = () => {
@@ -2061,6 +2212,8 @@ function vScalesTool(c) {
 
 /* ================= edit routine ================= */
 let editPlan = null;
+// minutes in a day: steps that alternate count once (the longest of their group)
+function dayTotal(steps) { const g = {}; let t = 0; for (const s of steps) { if (s.alt) g[s.alt] = Math.max(g[s.alt] || 0, s.min); else t += s.min; } return t + Object.values(g).reduce((a, b) => a + b, 0); }
 function vEdit(c) {
   const sat = (editPlan || (usesSat() ? 'sat' : 'main')) === 'sat';
   if (sat && !state.satSteps) state.satSteps = makeSat(state.routine);
@@ -2068,20 +2221,22 @@ function vEdit(c) {
   const seg = `<div class="seg-ctl" id="ed-plan"><button data-v="main" class="${sat ? '' : 'on'}">Every day</button><button data-v="sat" class="${sat ? 'on' : ''}">Saturdays</button></div>`;
   c.innerHTML = `<div style="max-width:900px;width:100%;margin:0 auto;display:grid;gap:12px">
     <div class="row">${seg}${sat ? `<label class="row small" style="gap:6px;margin-left:8px"><input type="checkbox" id="ed-saton" ${state.satOn ? 'checked' : ''}>Use on Saturdays</label>` : ''}</div>
-    <div class="row"><span class="grow muted">Total <b id="ed-total">${fmtMin(steps.reduce((a, s) => a + s.min, 0))}</b></span><button id="ed-add">Add step</button><button class="primary" id="ed-done">Done</button></div>
+    <div class="row"><span class="grow muted">Total <b id="ed-total">${fmtMin(dayTotal(steps))}</b></span><button id="ed-add">Add step</button><button class="primary" id="ed-done">Done</button></div>
     <ol class="editlist">${steps.map((s, i) => `<li data-i="${i}">
       <input type="text" value="${esc(s.name)}" data-f="name" aria-label="Step name">
       <input type="number" min="1" max="240" value="${s.min}" data-f="min" aria-label="Minutes">
       <select data-f="kind" aria-label="Type of step">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === s.kind ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       <span class="row acts" style="gap:4px"><button class="icon" data-mv="-1" aria-label="Move up">↑</button><button class="icon" data-mv="1" aria-label="Move down">↓</button><button class="icon" data-del aria-label="Delete">✕</button></span>
       <input type="text" value="${esc(s.note || '')}" data-f="note" placeholder="Optional note shown during this step" style="grid-column:1/-1" aria-label="Note">
+      ${s.alt && steps.filter(x => x.alt === s.alt).length > 1 ? `<div class="muted small" style="grid-column:1/-1">Alternates day by day with ${steps.filter(x => x.alt === s.alt && x !== s).map(x => esc(x.name)).join(', ')} <button class="ghost small" data-unalt>Stop alternating</button></div>` : ''}
     </li>`).join('')}</ol>
     <button class="ghost" id="ed-reset" style="justify-self:start">${sat ? 'Reset to the default Saturday routine' : 'Reset to the default routine'}</button></div>`;
   $$('.editlist li', c).forEach(li => {
     const i = +li.dataset.i;
-    $$('[data-f]', li).forEach(inp => inp.onchange = () => { const f = inp.dataset.f; steps[i][f] = f === 'min' ? Math.max(1, +inp.value || 1) : inp.value; if (f === 'kind') delete state.stepTools[steps[i].id]; save(); $('#ed-total').textContent = fmtMin(steps.reduce((a, s) => a + s.min, 0)); });
-    $$('[data-mv]', li).forEach(b => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return; const cur = curStep(); [steps[i], steps[j]] = [steps[j], steps[i]]; if (steps === state.steps) state.day.idx = Math.max(0, steps.indexOf(cur)); save(); render(); });
-    $('[data-del]', li).onclick = () => { if (!twoTap('del' + i, 'Tap ✕ again to delete')) return; const cur = curStep(); steps.splice(i, 1); if (steps === state.steps) state.day.idx = Math.max(0, steps.indexOf(cur)); save(); render(); };
+    $$('[data-f]', li).forEach(inp => inp.onchange = () => { const f = inp.dataset.f; steps[i][f] = f === 'min' ? Math.max(1, +inp.value || 1) : inp.value; if (f === 'kind') delete state.stepTools[steps[i].id]; save(); $('#ed-total').textContent = fmtMin(dayTotal(steps)); });
+    const ua = $('[data-unalt]', li); if (ua) ua.onclick = () => { const g = steps[i].alt; steps.filter(x => x.alt === g).forEach(x => delete x.alt); save(); render(); };
+    $$('[data-mv]', li).forEach(b => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return; const cur = curStep(); [steps[i], steps[j]] = [steps[j], steps[i]]; if (sat === usesSat()) state.day.idx = Math.max(0, state.steps.indexOf(cur)); save(); render(); });
+    $('[data-del]', li).onclick = () => { if (!twoTap('del' + i, 'Tap ✕ again to delete')) return; const cur = curStep(); steps.splice(i, 1); if (sat === usesSat()) state.day.idx = Math.max(0, state.steps.indexOf(cur)); save(); render(); };
   });
   $$('#ed-plan button', c).forEach(b => b.onclick = () => { editPlan = b.dataset.v; render(); });
   const so = $('#ed-saton', c); if (so) so.onchange = () => { state.satOn = so.checked; save(); };
@@ -2138,6 +2293,13 @@ function vSettings(c) {
 /* ================= boot ================= */
 ensureDay(); checkAway();
 if (state.day && !state.day.plan) { if (planFor() === 'sat') setPlan('sat'); else state.day.plan = 'main'; }
+if (state.day && !state.day.alt) {
+  const cur = curStep() && curStep().id;
+  state.day.alt = {}; state.altLast = state.altLast || {};
+  for (const g of altGroups(state.routine)) { const f = state.routine.find(x => x.alt === g && x.kind === 'fingers') || state.routine.find(x => x.alt === g); state.day.alt[g] = state.altLast[g] = f.id; }
+  const j = state.steps.findIndex(x => x.id === cur); if (j >= 0) state.day.idx = j;
+  save();
+}
 go(location.hash.slice(1) || 'practice');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__app = { state, go, render, live, devShade, colors, scaleItems, getScale, beamAbc, scoreScaleRun, despike, get paGuide() { return paGuide; }, quiet, editTime, openMenu };

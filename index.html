@@ -89,6 +89,19 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .seg-ctl button{background:transparent;min-height:38px;padding:0 14px}
 .seg-ctl button.on{background:var(--acc);color:#fff}
 .lbl{font-size:13px;color:var(--mute);margin-bottom:4px}
+.fw-drills button{min-height:38px;padding:0 12px;font-size:14px}
+.fw-opts .seg-ctl button{min-height:36px;padding:0 12px;font-size:14px}
+.fw-score{margin:10px 0 4px;color:var(--ink)}
+.fw-score svg path:not([fill]){fill:currentColor}
+.fw-res{min-height:56px;padding:10px 12px;border-radius:12px;background:var(--surf2);margin-top:6px}
+.fw-head{font-weight:600;margin-bottom:8px}
+.fw-chips{display:flex;flex-wrap:wrap;gap:8px}
+.fw-m{display:inline-flex;gap:8px;align-items:baseline;padding:5px 12px;border-radius:999px;background:var(--surf3);font-size:14px}
+.fw-m span{color:var(--mute)}
+.fw-m.ok b,.fw-sets .ok{color:var(--good)}
+.fw-m.warn b,.fw-sets .warn{color:var(--warn)}
+.fw-tip{margin:10px 0 0;font-size:15px}
+.fw-sets{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:2px;font-size:13px}
 /* drone panel */
 .drone{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
 .dbtn{width:96px;height:96px;border-radius:50%;font-size:34px;font-weight:700;padding:0;flex:none;border:3px solid var(--line);background:var(--surf2)}
@@ -239,6 +252,7 @@ input.plain{border:0;background:transparent;padding:0;min-height:30px;width:100%
 <script src="scales.js"></script>
 <script src="audio.js"></script>
 <script src="sight.js"></script>
+<script src="fingers.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
