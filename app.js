@@ -2098,14 +2098,21 @@ function mountFingers(el, st) {
   const idle = () => { res.innerHTML = `<p class="muted small" style="margin:0">Play when you’re ready, for as long as you like. Rest whenever you want: a pause of a couple of seconds scores the set you just played.</p>`; };
   const drawSets = () => {
     const mine = sets.filter(x => x.drill === drill);
-    $('#fw-sets', el).innerHTML = mine.length < 2 ? '' : mine.slice(-6).map((R, i, a) => { const n = mine.length - a.length + i + 1, v = FW.verdict(R, [], R.opts); return `<li><span class="muted">Set ${n} · ${R.bpm}</span> ${v.chips.filter(c => c.label !== 'Tempo').map(c => `<span class="${c.cls}">${c.label} ${c.val}</span>`).join(' · ')}</li>`; }).join('');
+    $('#fw-sets', el).innerHTML = mine.length < 2 ? '' : mine.slice(-6).map((R, i, a) => { const n = mine.length - a.length + i + 1, v = R.v || FW.verdict(R, [], R.opts, state.fw.base); return `<li><span class="muted">Set ${n} · ${R.bpm}</span> ${(R.v || v).chips.filter(c => c.label !== 'Tempo').map(c => `<span class="${c.cls}">${c.label} ${c.val}</span>`).join(' · ')}</li>`; }).join('');
   };
   const show = (R, v, n) => {
     res.innerHTML = `<div class="fw-head">Set ${n} <span class="muted">· ${R.bpm} bpm${R.metro ? '' : ' (metronome off)'}</span></div>
-      <div class="fw-chips">${v.chips.map(c => `<span class="fw-m ${c.cls}"><span>${c.label}</span><b>${c.val}</b></span>`).join('')}</div>
-      ${v.tip ? `<p class="fw-tip">${esc(v.tip)}</p>` : ''}`;
+      <div class="fw-chips">${v.chips.map(c => `<span class="fw-m ${c.cls}"><span>${c.label}</span><b>${c.val}</b>${c.aim ? `<i>${esc(c.aim)}</i>` : ''}</span>`).join('')}</div>
+      ${v.focus ? `<p class="fw-focus">${esc(v.focus)}</p>` : ''}
+      ${v.tips.map(t => `<div class="fw-tip"><b>${esc(t.head)}</b> ${esc(t.how)}</div>`).join('')}
+      ${v.acts.length ? `<div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap">${v.acts.map((a, i) => `<button class="ghost small" data-act="${i}">${esc(a.label)}</button>`).join('')}</div>` : ''}`;
+    $$('[data-act]', res).forEach(b => b.onclick = () => {
+      const a = v.acts[+b.dataset.act];
+      if (a.bpm) { state.tempo[key] = a.bpm; if (A.Metro.on && metroOwner === key) A.Metro.bpm = a.bpm; const mp = $('#p-metro'); if (mp && mp._redraw) mp._redraw(); save(); b.remove(); toast(`Metronome ${a.bpm}`); }
+      if (a.set) { Object.assign(state.fw.opts, a.set); save(); render(); }
+    });
   };
-  if (sets.some(x => x.drill === drill)) { const mine = sets.filter(x => x.drill === drill), R = mine[mine.length - 1]; show(R, FW.verdict(R, mine.slice(0, -1), R.opts), mine.length); } else idle();
+  if (sets.some(x => x.drill === drill)) { const mine = sets.filter(x => x.drill === drill), R = mine[mine.length - 1]; show(R, R.v || FW.verdict(R, mine.slice(0, -1), R.opts, state.fw.base), mine.length); } else idle();
   drawSets();
   // sets: start after 0.3 s of playing, end after 2 s of quiet
   const S = { on: false, buf: [], lastT: 0, lastV: 0, firstV: 0, beats: [] };
@@ -2121,13 +2128,18 @@ function mountFingers(el, st) {
     const R = FW.scoreSet(frames, drill, o, bpm, beats);
     if (!R) { res.innerHTML = `<p class="muted small" style="margin:0">Not enough of the pattern heard to score that set. Check the string and fingers above match what you’re playing.</p>`; return; }
     R.metro = metro;
-    const v = FW.verdict(R, sets.filter(x => x.drill === drill), o);
+    state.fw.base = state.fw.base || {};
+    const v = FW.verdict(R, sets.filter(x => x.drill === drill), o, state.fw.base);
+    // settling: this set joins your usual for the string (judged against the usual before it)
+    if (drill === 1 && R.settle != null) { const k = FW.baseKey(o); state.fw.base[k] = (state.fw.base[k] || []).concat(R.settle).slice(-12); }
     if (drill === 3) {
-      const L = FW.ladder(R, metro ? bpm : null);
+      const L = FW.ladder(R, metro ? bpm : null), nb = clamp(bpm + L.d, 30, 300);
       R.ladder = L.d; if (L.clean) state.fw.maxClean = Math.max(state.fw.maxClean || 0, bpm);
-      if (L.d) { const nb = clamp(bpm + L.d, 30, 300); state.tempo[key] = nb; if (metro) A.Metro.bpm = nb; const mp = $('#p-metro'); if (mp && mp._redraw) mp._redraw(); }
-      v.tip = L.msg + (L.d ? ` Next set: ${clamp(bpm + L.d, 30, 300)} bpm.` : '');
+      if (L.d) { state.tempo[key] = nb; if (metro) A.Metro.bpm = nb; const mp = $('#p-metro'); if (mp && mp._redraw) mp._redraw(); }
+      v.focus = L.d > 0 ? `Clean set: up to ${nb} bpm.` : L.d < 0 ? `Back to ${nb} bpm while the strokes reconnect.` : `Holding at ${bpm} bpm until the set below is clean.`;
+      v.acts = v.acts.filter(a => !a.bpm || L.d === 0);
     }
+    R.v = v;
     sets.push(R);
     let lg = state.fw.log.find(x => x.date === state.day.date && x.drill === drill);
     if (!lg) { lg = { date: state.day.date, drill, sets: [] }; state.fw.log.unshift(lg); state.fw.log = state.fw.log.slice(0, 60); }

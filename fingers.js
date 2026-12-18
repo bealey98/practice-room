@@ -69,6 +69,8 @@
     return `X:1\nL:1/16\nM:4/4\nK:C\n|:"^${where}"${body.trim()}:|\n`;
   }
 
+  // ABC note → name for people (^c → C♯)
+  const nameOf = abc => { const m = /^([\^_=]*)([A-Ga-g])/.exec(abc); return m ? m[2].toUpperCase() + (m[1] === '^' ? '♯' : m[1] === '_' ? '♭' : '') : abc; };
   // ---------- analysis (pure: frames are {t, midi, rms}, oldest first)
   const med = a => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; };
   // e = the length of one semiquaver at the tempo set (s)
@@ -185,6 +187,10 @@
     const fingerOf = p => { const { seq } = notesOf(drill, o); const n = seq.find(x => x.midi === p); return n ? n.f : '?'; };
     const R = { drill, bpm, n: notes.length, opts: { ...o } };
     R.inTune = Math.round(100 * notes.filter(n => Math.abs(n.midi - n.pitch) <= 0.2).length / notes.length);
+    // each finger's lean (median of its notes, in cents)
+    { const { seq } = notesOf(drill, o), by = {};
+      notes.forEach(n => (by[n.pitch] = by[n.pitch] || []).push((n.midi - n.pitch) * 100));
+      R.fingerDev = Object.entries(by).filter(([, v]) => v.length >= 3).map(([p, v]) => { const n = seq.find(x => x.midi === +p); return { f: n ? n.f : '?', name: n ? nameOf(n.abc) : '', c: Math.round(med(v)) }; }); }
     // even notes' spacing: two notes heard as one, or a pause, left out
     const ioi = []; for (let k = 0; k + 1 < notes.length; k++) { const d = notes[k + 1].on - notes[k].on; if (d > 0.6 * e && d < 1.5 * e) ioi.push(d); }
     const even = drill !== 2 || o.rhy === 'even';
@@ -226,42 +232,99 @@
     return R;
   }
 
-  // what the set says, and what to try next (offered, never forced)
-  function verdict(R, hist, o) {
-    const out = { chips: [], tip: '' };
-    const chip = (label, val, good) => out.chips.push({ label, val, cls: good == null ? '' : good ? 'ok' : 'warn' });
-    if (R.played) chip('Tempo', `${R.played} bpm`);
+  // ---------- settling, normalised by string
+  // How long a clean change takes to read as steady depends on the note: the detector's own delay (~25 ms) plus a few
+  // cycles of the new note for the string to speak, so the G string is naturally slower than the E. Until there are
+  // a few of your own sets on a string (and position), that is the yardstick; after that, your usual on it.
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+  const settlePrior = pitches => Math.round(pitches.reduce((a, m) => a + 25 + 6000 / hz(m), 0) / pitches.length);
+  const baseKey = o => o.str + o.pos;
+  function settleBase(base, o, pitches) {
+    const a = (base && base[baseKey(o)]) || [];
+    if (a.length >= 3) { const s = a.slice().sort((x, y) => x - y); return { ms: s[s.length >> 1], own: true }; }
+    return { ms: settlePrior(pitches), own: false };
+  }
+
+  // What the set says and what to try: every number that falls short comes with something concrete to do,
+  // the most important first. Acts are one-tap changes (a tempo, a string, a rhythm), offered, never forced.
+  function verdict(R, hist, o, base) {
+    const out = { chips: [], tips: [], acts: [], focus: '' };
+    const chip = (label, val, good, aim) => out.chips.push({ label, val, aim, cls: good == null ? '' : good ? 'ok' : 'warn' });
+    const tip = (pri, head, how) => out.tips.push({ pri, head, how });
+    const { pitches } = notesOf(R.drill, R.opts || o);
+    const metroOff = R.metro === false;
+    if (R.played) chip('Tempo', `${R.played} bpm`, metroOff || !R.bpm ? null : Math.abs(R.played - R.bpm) / R.bpm <= 0.06, metroOff ? null : `metronome ${R.bpm}`);
+    // tuning, by finger: which way each one leans
+    const tuneTip = pri => {
+      const off = (R.fingerDev || []).filter(x => Math.abs(x.c) >= 12).sort((a, b) => Math.abs(b.c) - Math.abs(a.c)).slice(0, 2);
+      if (!off.length) return;
+      const say = off.map(x => `${x.f === 0 ? 'the open string' : 'finger ' + x.f} (${x.name}) is ${Math.abs(x.c)}¢ ${x.c > 0 ? 'sharp' : 'flat'}`).join(', and ');
+      const fix = off.map(x => x.f === 0 ? 'check the open string against the tuner' : `${x.c > 0 ? 'place' : 'reach'} ${x.f} a fraction ${x.c > 0 ? (x.f === 1 ? 'nearer the scroll' : `closer to ${x.f - 1}`) : (x.f === 4 ? 'further up' : `closer to ${x.f + 1}`)}`).join('; ');
+      tip(pri, `Tuning: ${say}.`, `${fix[0].toUpperCase() + fix.slice(1)}. Play that note slowly against the one before it until it rings, then put the pattern back together.`);
+    };
     if (R.drill === 1) {
-      if (R.settle != null) chip('Settling', `${R.settle} ms`, R.settle <= 50);
-      chip('In tune', `${R.inTune}%`, R.inTune >= 90);
-      if (R.slowest) { const [a, b] = R.slowest.p.split('→').map(Number); out.tip = `Slowest change: ${R.slowest.p} (${b > a ? 'drop' : 'lift'}), ${R.slowest.ms} ms. ${b > a ? `Let ${b} fall from the knuckle, already shaped.` : `Lift ${a} cleanly and quickly, so ${b} speaks at once.`}`; }
+      const b = settleBase(base, R.opts || o, pitches);
+      R.base = b.ms;
+      if (R.settle != null) {
+        const good = R.settle <= b.ms * (b.own ? 1.05 : 1.25);
+        chip('Settling', `${R.settle} ms`, good, b.own ? `your usual here ${b.ms}` : `about ${b.ms} on this string`);
+        if (!good) tip(2, `Changes are taking ${R.settle} ms to settle (${b.own ? 'your usual on this string is' : 'about right on this string is'} ${b.ms}).`, 'Take 8 off the metronome and make every change sudden: the finger drops like a hammer from a little height and lifts like a spring. Speed comes back once the changes are clean.');
+      }
+      chip('In tune', `${R.inTune}%`, R.inTune >= 90, 'aim 90%');
+      tuneTip(R.inTune < 90 ? 1 : 5);
+      if (R.slowest && R.settle != null && R.slowest.ms >= Math.max(R.settle * 1.3, R.settle + 15)) {
+        const [a, c] = R.slowest.p.split('→').map(Number), drop = c > a;
+        tip(3, `Slowest change: ${a}→${c} (${drop ? 'a drop' : 'a lift'}), ${R.slowest.ms} ms against ${R.settle} for the rest.`,
+          drop ? `Play just ${a}–${c}–${a}–${c}, slurred and slow. Keep ${c} hovering close above its spot, then drop it from the base knuckle, quick and light; it needn't press harder to speak.`
+               : `Play just ${a}–${c}–${a}–${c}, slurred and slow. Have ${c} already down before you lift, then flick ${a} up and away quickly, so ${c} sounds the instant ${a} leaves.`);
+      }
     }
     if (R.drill === 2) {
-      if (R.sync != null) chip(R.target === 1 ? 'Even' : 'Rhythm', `${R.sync}%`, R.sync >= 80);
-      if (R.ratio != null && R.target !== 1) chip('Ratio', R.ratio >= 1 ? `${R.ratio.toFixed(1)} : 1` : `1 : ${(1 / R.ratio).toFixed(1)}`, within(R.ratio, R.target, 0.15));
-      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 80);
-      chip('In tune', `${R.inTune}%`, R.inTune >= 90);
-      if (R.duty != null && R.duty < 80) out.tip = 'Short notes are clipping: keep the bow moving into each one.';
-      else if (R.ratio != null && R.target !== 1 && (R.ratio - 1) * (R.target - 1) < 0) out.tip = R.target > 1 ? 'That came out short–long: the long note goes on the beat.' : 'That came out long–short: the short note goes on the beat.';
-      else if (R.ratio != null && R.target !== 1 && !within(R.ratio, R.target, 0.15)) out.tip = R.target > 1 ? (R.ratio < 3 ? 'The long notes are a touch short: hang on to them.' : 'The short notes are getting squeezed: give them a little more time.') : (R.ratio > 1 / 3 ? 'The short notes are a touch long: snap them.' : 'The short notes are rushed: let them speak.');
-      const sameRhy = hist.filter(h => h.drill === 2 && h.opts.rhy === o.rhy && h.sync >= 80 && (h.duty == null || h.duty >= 80)).length + (R.sync >= 80 && (R.duty == null || R.duty >= 80) ? 1 : 0);
-      if (!out.tip && sameRhy >= 2 && o.rhy !== 'even') out.tip = `Two good sets ${RHY[o.rhy].toLowerCase()}: ${o.rhy === 'ls' ? 'try short–long' : 'try even semiquavers'} when you're ready.`;
+      const tgt = R.target, ls = tgt > 1;
+      if (R.sync != null) chip(tgt === 1 ? 'Even' : 'Rhythm', `${R.sync}%`, R.sync >= 80, `aim 80% of ${tgt === 1 ? 'notes' : 'pairs'}`);
+      if (R.ratio != null && tgt !== 1) chip('Ratio', R.ratio >= 1 ? `${R.ratio.toFixed(1)} : 1` : `1 : ${(1 / R.ratio).toFixed(1)}`, within(R.ratio, tgt, 0.15), ls ? 'aim 3 : 1' : 'aim 1 : 3');
+      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 80, 'aim 80%');
+      chip('In tune', `${R.inTune}%`, R.inTune >= 90, 'aim 90%');
+      if (R.ratio != null && tgt !== 1 && (R.ratio - 1) * (tgt - 1) < 0) tip(1, `That came out ${ls ? 'short–long' : 'long–short'}.`, `The ${ls ? 'long' : 'short'} note goes on the click. Say “${ls ? 'one … a' : 'a-one …'}” as you play: ${ls ? 'land on the beat and hold, then the short note just before the next click' : 'the short note on the click, then hold the long one to the next'}.`);
+      else if (R.ratio != null && tgt !== 1 && !within(R.ratio, tgt, 0.15)) {
+        const soft = ls ? R.ratio < tgt : R.ratio > tgt;   // drifting towards even
+        tip(1, soft ? `The rhythm is softening towards even (${R.ratio >= 1 ? R.ratio.toFixed(1) + ' : 1' : '1 : ' + (1 / R.ratio).toFixed(1)}).` : `The rhythm is over-dotted (${R.ratio >= 1 ? R.ratio.toFixed(1) + ' : 1' : '1 : ' + (1 / R.ratio).toFixed(1)}).`,
+          soft ? `Count four semiquavers in each beat (“1-e-and-a”): the long note lasts through “1-e-and”, the short one is only “a”. ${ls ? 'Make the short note later, not the long note shorter.' : 'Make the short note quicker, right on the click.'}`
+               : 'Give the short note a whole semiquaver: count “1-e-and-a” and let it have all of its “a”.');
+      } else if (tgt === 1 && R.sync != null && R.sync < 80) tip(1, 'Semiquavers are uneven.', 'Turn the metronome’s subdivision on (in its ⋯ menu) so it clicks every semiquaver, and match each note to a click for a set.');
+      if (R.duty != null && R.duty < 80) tip(2, `The short notes are clipped (${R.duty}% connected).`, 'Keep the bow moving right into the next note and change direction without stopping. The finger should be down before the bow changes, so the bow never waits.');
+      tuneTip(R.inTune < 90 ? 3 : 5);
+      const good = R.sync >= 80 && (R.duty == null || R.duty >= 80);
+      const sameRhy = hist.filter(h => h.drill === 2 && h.opts.rhy === o.rhy && h.sync >= 80 && (h.duty == null || h.duty >= 80)).length + (good ? 1 : 0);
+      if (sameRhy >= 2 && o.rhy !== 'even') out.acts.push({ label: o.rhy === 'ls' ? 'Try short–long' : 'Try even semiquavers', set: { rhy: o.rhy === 'ls' ? 'sl' : 'even' } });
     }
     if (R.drill === 3) {
-      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 85);
-      chip('In tune', `${R.inTune}%`, R.inTune >= 90);
-      if (R.jitter != null) chip('Steady', `±${R.jitter}%`, R.jitter <= 10);
+      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 85, 'aim 85%');
+      chip('In tune', `${R.inTune}%`, R.inTune >= 90, 'aim 90%');
+      if (R.jitter != null) chip('Steady', `±${R.jitter}%`, R.jitter <= 10, 'aim ±10%');
+      if (R.duty != null && R.duty < 85) tip(1, `There are gaps between strokes (${R.duty}% connected).`, 'Use less bow, not less contact: keep the hair in the string, move from the forearm, and make each stroke run straight into the next with no stop at the change.');
+      tuneTip(R.inTune < 90 ? 2 : 5);
+      if (R.jitter != null && R.jitter > 10) tip(3, `Note lengths vary (±${R.jitter}%).`, 'The left hand and bow are drifting apart. Drop 4 bpm and put the finger down just before each bow change, so they move together.');
     }
     if (R.drill === 4) {
-      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 85);
-      if (R.even != null) chip('Even', `${R.even}%`, R.even >= 80);
-      chip('In tune', `${R.inTune}%`, R.inTune >= 90);
-      if (R.weak) out.tip = `The ${R.weak.str} string sits ${R.weak.db} dB under the other: carry the weight through the crossing.`;
-      else if (R.duty != null && R.duty < 85) out.tip = 'Gaps at the crossings: keep the bow on the string and move from the elbow.';
+      if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 85, 'aim 85%');
+      if (R.even != null) chip('Even', `${R.even}%`, R.even >= 80, 'aim 80%');
+      chip('In tune', `${R.inTune}%`, R.inTune >= 90, 'aim 90%');
+      if (R.duty != null && R.duty < 85) tip(1, `Gaps at the crossings (${R.duty}% connected).`, 'Keep the bow on the string and cross with the smallest possible arm movement, from the elbow, as close to the next string as you can while still sounding one string at a time.');
+      if (R.weak) tip(2, `The ${R.weak.str} string sits ${R.weak.db} dB under the other.`, `Play the ${R.weak.str}-string notes on their own with the same weight as the other string, then add the crossing back, keeping that weight as you go over.`);
+      else if (R.even != null && R.even < 80) tip(2, 'Note levels jump around.', 'Keep the bow speed and contact point the same on both strings; let the arm weight follow the bow across.');
+      tuneTip(R.inTune < 90 ? 3 : 5);
     }
-    if (!out.tip && R.drill !== 3) {
+    if (!metroOff && R.played && R.bpm && Math.abs(R.played - R.bpm) / R.bpm > 0.06) {
+      tip(R.drill === 3 ? 1.5 : 4, `You played at ${R.played}, with the metronome at ${R.bpm}.`, R.played < R.bpm ? 'If that’s where the drill sits comfortably, set the metronome there and build up from it.' : 'You’re ahead of the click: listen for it under the note.');
+      out.acts.push({ label: `Set metronome to ${R.played}`, bpm: R.played });
+    }
+    out.tips.sort((a, b) => a.pri - b.pri); out.tips = out.tips.slice(0, 2);
+    if (!out.tips.length) out.focus = R.drill === 3 ? '' : 'Clean set.';
+    // moving on, when the set was clean (never required)
+    if (!out.tips.length && R.drill !== 3) {
       const same = hist.filter(h => h.drill === R.drill && (R.drill === 4 ? h.opts.pair === o.pair : h.opts.str === o.str)).length + 1;
-      if (same >= 2) out.tip = R.drill === 4 ? `Another pair? Try ${nextPair(o.pair).replace(/(.)(.)/, '$1–$2')}.` : `Another string? Try the ${nextStr(o.str)} string.`;
+      if (same >= 2) out.acts.push(R.drill === 4 ? { label: `Try ${nextPair(o.pair).replace(/(.)(.)/, '$1–$2')}`, set: { pair: nextPair(o.pair) } } : { label: `Try the ${nextStr(o.str)} string`, set: { str: nextStr(o.str) } });
     }
     return out;
   }
@@ -276,5 +339,5 @@
     return { d: 0, msg: `Holding the tempo: ${why}.` };
   }
 
-  root.FW = { DRILLS, DEF, TEMPO0, RHY, PAIRS, PAT_LABEL, STRINGS, notesOf, abcOf, segment, settling, duty, rhythm, scoreSet, verdict, ladder, fingerMidi, spell };
+  root.FW = { settleBase, settlePrior, baseKey, DRILLS, DEF, TEMPO0, RHY, PAIRS, PAT_LABEL, STRINGS, notesOf, abcOf, segment, settling, duty, rhythm, scoreSet, verdict, ladder, fingerMidi, spell };
 })(typeof window !== 'undefined' ? window : globalThis);
