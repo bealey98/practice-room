@@ -37,6 +37,7 @@ const KINDS = {
   basic:   { label: 'Metronome practice', tools: { metro: true, drone: false } },
   vibrato: { label: 'Vibrato', tools: { metro: true, trace: false }, dailyTempo: 120 },
   fingers: { label: 'Finger work', tools: { metro: true, trace: false } },
+  scalevar: { label: 'Scale variations', tools: { drone: true, trace: true, metro: false } },
   scales:  { label: 'Scales and arpeggios', tools: { drone: true, trace: false, metro: false } },
   study:   { label: 'Étude / study', tools: { metro: false, drone: false, trace: false } },
   drone:   { label: 'Drone work', tools: { drone: true, trace: false, metro: false } },
@@ -48,11 +49,14 @@ const TOOL_NAMES = { metro: 'Metronome', drone: 'Drone', trace: 'Trace' };
 const DEFAULT_STEPS = [
   { name: 'Open strings and tone', min: 8, kind: 'tone' },
   { name: 'Trills', min: 5, kind: 'basic' },
-  { name: 'Vibrato', min: 10, kind: 'vibrato' },
-  { name: 'Scales and arpeggios', min: 45, kind: 'scales' },
+  { name: 'Vibrato', min: 10, kind: 'vibrato', alt: 'vib' },
+  { name: 'Finger work', min: 10, kind: 'fingers', alt: 'vib' },
+  { name: 'Core scales and arpeggios', min: 25, kind: 'scales', split: true },
+  { name: 'Main piece', min: 20, kind: 'pieces', onePiece: true },
+  { name: 'Scale variations', min: 20, kind: 'scalevar' },
+  { name: 'Sight-reading', min: 10, kind: 'sight' },
   { name: 'Études', min: 20, kind: 'study' },
-  { name: 'Sight-reading', min: 15, kind: 'sight' },
-  { name: 'Pieces', min: 30, kind: 'pieces' }
+  { name: 'Older pieces', min: 20, kind: 'pieces', otherPieces: true }
 ];
 const DEFAULT_SCALE_LIST = [
   { type: 'major', oct: 2, on: true }, { type: 'harmonic', oct: 2, on: true }, { type: 'melodic', oct: 2, on: true },
@@ -129,7 +133,7 @@ function makeSat(main) {
   return [['tone', 5, 'Long bows on each string, then a shape or two.'], ['vibrato', 5, ''], ['scales', 20, 'A shorter list today.'], ['sight', 5, ''], ['pieces', 25, 'One piece: whichever your lesson is on.']]
     .map(([kind, min, note]) => {
       const m = main.find(x => x.kind === kind);
-      return { id: m ? m.id : uid(), name: kind === 'pieces' ? 'Piece' : m ? m.name : KINDS[kind].label, min, kind, note, ...(kind === 'scales' ? { scaleTypes: SAT_SCALES.slice() } : {}), ...(kind === 'pieces' ? { onePiece: true } : {}) };
+      return { id: m ? m.id : uid(), name: kind === 'pieces' ? 'Piece' : kind === 'scales' ? 'Scales and arpeggios' : m ? m.name : KINDS[kind].label, min, kind, note, ...(kind === 'scales' ? { scaleTypes: SAT_SCALES.slice() } : {}), ...(kind === 'pieces' ? { onePiece: true } : {}) };
     });
 }
 if (!state.routine) state.routine = state.steps;
@@ -138,10 +142,30 @@ if (!state.satV) { state.satSteps = makeSat(state.routine); state.satOn = true; 
 // Finger work joins the routine alternating with vibrato: the two share an 'alt' group and each day uses one of them.
 if (!state.fwV) {
   const vi = state.routine.findIndex(x => x.kind === 'vibrato');
-  if (vi >= 0) { const v = state.routine[vi]; v.alt = 'vib'; state.routine.splice(vi + 1, 0, { id: uid(), name: 'Finger work', min: v.min, kind: 'fingers', note: '', alt: 'vib' }); }
+  if (vi >= 0 && !state.routine.some(x => x.kind === 'fingers')) { const v = state.routine[vi]; v.alt = 'vib'; state.routine.splice(vi + 1, 0, { id: uid(), name: 'Finger work', min: v.min, kind: 'fingers', note: '', alt: 'vib' }); }
   state.fwV = 1;
 }
 state.fw = Object.assign({ next: 1, maxClean: null, opts: {}, log: [] }, state.fw);
+// The scales hour reshaped: core scales 25 min (an A/B split of the list), the main piece moved up, scale variations
+// (20 min, a four-day rotation), sight-reading 10, études, then older pieces to finish.
+if (!state.svV) {
+  const R = state.routine, by = k => R.find(x => x.kind === k);
+  if (!by('scalevar')) {
+    const sc = by('scales'), pc = by('pieces'), sr = by('sight'), et = by('study');
+    if (sc) { sc.min = 25; sc.name = 'Core scales and arpeggios'; sc.split = true; }
+    if (pc) { pc.name = 'Main piece'; pc.min = 20; pc.onePiece = true; }
+    if (sr) sr.min = 10;
+    const sv = { id: uid(), name: 'Scale variations', min: 20, kind: 'scalevar', note: '' };
+    const old = { id: uid(), name: 'Older pieces', min: 20, kind: 'pieces', note: '', otherPieces: true };
+    const moved = [sc, pc, sr, et].filter(Boolean), before = sc ? R.slice(0, R.indexOf(sc)).filter(x => !moved.includes(x)) : [];
+    const rest = R.filter(x => !moved.includes(x) && !before.includes(x));
+    state.routine = [...before, sc, pc, sv, sr, et, ...rest, old].filter(Boolean);
+  }
+  state.svV = 1;
+}
+state.sv = Object.assign({ next: 0 }, state.sv);
+const SV_ORDER = ['3rds', '4ths', '3note', '6ths'];
+const CORE_AB = { A: ['major', 'melodic', 'arpMajor', 'arpDom7'], B: ['harmonic', 'arpMinor', 'arpDim7'] };
 const usesSat = () => !!(state.day && state.day.plan === 'sat' && state.satSteps && state.satSteps.length);
 // which member of an alternating group is in today's routine
 function altPick(base, g) {
@@ -229,7 +253,10 @@ function ensureDay() {
     const rec = state.steps.map(s => ({ name: s.name, min: s.min, el: Math.round((state.day.prog[s.id] || {}).el || 0), done: !!(state.day.prog[s.id] || {}).done }));
     if (rec.some(r => r.el > 0 || r.done)) { state.history.unshift({ date: state.day.date, steps: rec }); state.history = state.history.slice(0, 120); }
   }
-  state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
+  const prev = state.day, did = kind => { if (!prev || !prev.prog) return false; const s = state.routine.find(x => x.kind === kind); return !!(s && prev.prog[s.id] && prev.prog[s.id].el > 60); };
+  if (prev && prev.svPat && did('scalevar')) state.sv.next = (SV_ORDER.indexOf(prev.svPat) + 1) % 4;
+  if (prev && prev.coreAB && prev.plan !== 'sat' && did('scales')) state.coreNext = prev.coreAB === 'A' ? 'B' : 'A';
+  state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor(), svPat: SV_ORDER[state.sv.next], coreAB: state.coreNext || 'A' };
   pickAlts();
   save();
   return true;
@@ -431,6 +458,8 @@ function openMenu() {
     <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit routine</button>
       ${altGroups(usesSat() ? state.satSteps : state.routine).map(g => { const base = usesSat() ? state.satSteps : state.routine, ms = base.filter(x => x.alt === g), i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length]; return `<button class="ghost small" data-swap="${g}">${esc(nx.name)} instead today</button>`; }).join('')}
       ${state.satSteps && state.satSteps.length ? `<button class="ghost small" id="mn-plan">${usesSat() ? 'Use the full routine today' : 'Use the Saturday routine today'}</button>` : ''}</div>
+    ${state.steps.some(x => x.kind === 'scalevar') ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Scale variation today</span><div class="seg-ctl" id="mn-sv">${SV_ORDER.map(p => `<button data-v="${p}" class="${state.day.svPat === p ? 'on' : ''}">${S.VARIATIONS[p].label.replace('Broken ', '')}</button>`).join('')}</div></div>` : ''}
+    ${state.steps.some(x => x.kind === 'scales' && x.split) ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Core scales today</span><div class="seg-ctl" id="mn-ab">${['A', 'B'].map(v => `<button data-v="${v}" class="${(state.day.coreAB || 'A') === v ? 'on' : ''}">Day ${v}</button>`).join('')}</div></div>` : ''}
     <h4>Tools</h4>
     <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="settings">${I.gear}Settings</button></div>
   </div>`;
@@ -438,6 +467,8 @@ function openMenu() {
   $$('[data-r]', m).forEach(b => b.onclick = () => go(b.dataset.r));
   $$('.mlist li', m).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
   $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); editTime(b.closest('li'), state.steps[+b.dataset.et]); });
+  const svB = $('#mn-sv', m); if (svB) svB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.svPat = b.dataset.v; state.day.svSc = null; save(); if (curStep() && curStep().kind === 'scalevar') go('practice'); openMenu(); };
+  const abB = $('#mn-ab', m); if (abB) abB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.coreAB = b.dataset.v; state.day.scales = { i: 0, done: {} }; state.day.coreReview = null; save(); if (curStep() && curStep().kind === 'scales') go('practice'); openMenu(); };
   $$('[data-swap]', m).forEach(b => b.onclick = () => { stopStepAudio(); swapAlt(b.dataset.swap); toast(`${curStep().name} today`); go('practice'); });
   const pl = $('#mn-plan', m); if (pl) pl.onclick = () => { stopStepAudio(); setPlan(usesSat() ? 'main' : 'sat'); toast(usesSat() ? 'Saturday routine for today' : 'Full routine for today'); go('practice'); };
 }
@@ -499,11 +530,11 @@ function vPractice(c) {
   let main = '';
   if (st.note) main += `<div class="muted small">${esc(st.note)}</div>`;
   if (st.kind === 'tone') main += '<div class="panel tone" id="m-tone"></div>';
-  if (st.kind === 'scales') main += '<div class="panel" id="m-scales"></div>';
+  if (st.kind === 'scales' || st.kind === 'scalevar') main += '<div class="panel" id="m-scales"></div>';
   if (st.kind === 'pieces') main += '<div class="panel" id="m-pieces"></div>';
   if (st.kind === 'sight') main += '<div class="panel" id="m-sight"></div>';
   if (st.kind === 'fingers') main += '<div class="panel" id="m-fingers"></div>';
-  const hasMain = ['tone', 'scales', 'pieces', 'sight', 'fingers'].includes(st.kind);
+  const hasMain = ['tone', 'scales', 'scalevar', 'pieces', 'sight', 'fingers'].includes(st.kind);
   if (!hasMain && !on.length) main += `<div class="hero"><div><div class="big tm ok" id="hero-tm">0:00</div><p class="muted">of ${fmtMin(st.min)}</p></div></div>`;
   const order = ['metro', 'drone', 'trace'].filter(t => on.includes(t));
   // wide landscape: the step's main thing on the left, tools stacked in a column on the right, all on one screen.
@@ -525,7 +556,7 @@ function vPractice(c) {
   }
   if (st.kind === 'tone') mountTone($('#m-tone'), st);
   if (st.kind === 'sight') mountSight($('#m-sight'), st);
-  if (st.kind === 'scales') mountScalesStep($('#m-scales'), ctx, st);
+  if (st.kind === 'scales' || st.kind === 'scalevar') mountScalesStep($('#m-scales'), ctx, st);
   if (st.kind === 'pieces') mountPieces($('#m-pieces'), st);
   if (st.kind === 'fingers') mountFingers($('#m-fingers'), st);
   if (on.includes('metro')) mountMetro($('#p-metro'), st.kind === 'fingers' ? { key: 'fw' + fwDrill(), def: FW.TEMPO0[fwDrill()] } : { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
@@ -550,7 +581,7 @@ function vPractice(c) {
 // context for the current step: which key the drone and trace lanes follow
 function practiceContext(st) {
   const pcOfName = t => { const p = S.parseName(t); return S.pcOf(p.li, p.acc); };
-  if (st.kind === 'scales') {
+  if (st.kind === 'scales' || st.kind === 'scalevar') {
     return {
       drone: { key: st.id, get: () => { const i = currentScaleItem(); return pcOfName(i ? (i.lanes ? i.lanes.tonic : i.tonic) : state.settings.keyOfWeek); }, set: null, fixedLabel: 'follows the scale' },
       lanes: () => { const i = currentScaleItem(); return i ? (i.lanes || { tonic: i.tonic, mode: i.type === 'chromatic' ? 'chromatic' : S.TYPES[i.type].minor ? 'minor' : 'major' }) : { tonic: state.settings.keyOfWeek, mode: 'major' }; }
@@ -1390,35 +1421,62 @@ function mountTrace(el, o) {
 
 /* ================= scales ================= */
 function typeLabel(type) { const l = S.TYPES[type].label; return l.charAt(0).toLowerCase() + l.slice(1); }
+// the day's scale state for the step you're on (scale variations keep their own place and ticks)
+function scDay() { const st = state.day && curStep(); if (st && st.kind === 'scalevar') return (state.day.svSc = state.day.svSc || { i: 0, done: {} }); return state.day.scales; }
+// Day B's review item: whichever Day A item has the most trouble spots (from its recent runs), else the next in turn
+function coreReview(key) {
+  if (state.day.coreReview) return state.day.coreReview;
+  const cands = CORE_AB.A.map(t => { const x = state.scaleList.find(y => y.type === t) || { type: t, oct: 2 }; const it = itemOf(x, key); let n = 0; try { const D = getScale(it.tonic, it.type, it.oct, it.start); n = troubleSpots(D).length; } catch (e) {} return { t, n }; });
+  const top = Math.max(...cands.map(c => c.n));
+  const pick = top > 0 ? cands.find(c => c.n === top).t : CORE_AB.A[(state.coreReviewTurn = ((state.coreReviewTurn || 0) + 1) % 4)];
+  return (state.day.coreReview = pick);
+}
+function itemOf(x, key) {
+  const kow = state.settings.keyOfWeek;
+  if (x.type === 'arpDom7') {   // exam style: the dominant 7th of the key, starting on its 5th
+    const d = S.spellDegrees(key, S.TYPES.major.asc)[4];
+    const tonic = S.LETTERS[d.li] + (d.acc > 0 ? '#'.repeat(d.acc) : 'b'.repeat(-d.acc));
+    return { ...x, tonic, lanes: { tonic: key, mode: 'major' }, label: 'Dominant 7th in ' + S.prettyName(key) + ' (from ' + S.prettyName(tonic) + ')' };
+  }
+  const tonic = S.bestSpelling(kow, S.TYPES[x.type].minor);
+  if (x.type === 'arpDim7') return { ...x, tonic, lanes: { tonic, mode: 'chromatic' }, label: 'Diminished 7th on ' + S.prettyName(tonic) };
+  return { ...x, tonic, label: S.prettyName(tonic) + ' ' + typeLabel(x.type) };
+}
 function scaleItems() {
   const kow = state.settings.keyOfWeek;
   const key = S.bestSpelling(kow, false);
   const st = route === 'practice' && state.day && curStep(), only = st && st.kind === 'scales' && st.scaleTypes;
-  return state.scaleList.filter(x => only ? only.includes(x.type) : x.on).map(x => {
-    if (x.type === 'arpDom7') {   // exam style: the dominant 7th of the key, starting on its 5th
-      const d = S.spellDegrees(key, S.TYPES.major.asc)[4];
-      const tonic = S.LETTERS[d.li] + (d.acc > 0 ? '#'.repeat(d.acc) : 'b'.repeat(-d.acc));
-      return { ...x, tonic, lanes: { tonic: key, mode: 'major' }, label: 'Dominant 7th in ' + S.prettyName(key) + ' (from ' + S.prettyName(tonic) + ')' };
-    }
-    const tonic = S.bestSpelling(kow, S.TYPES[x.type].minor);
-    if (x.type === 'arpDim7') return { ...x, tonic, lanes: { tonic, mode: 'chromatic' }, label: 'Diminished 7th on ' + S.prettyName(tonic) };
-    return { ...x, tonic, label: S.prettyName(tonic) + ' ' + typeLabel(x.type) };
-  });
+  const ref = t => state.scaleList.find(y => y.type === t) || { type: t, oct: 2 };
+  // scale variations: the major and a minor (melodic on days 1 and 3, harmonic on 2 and 4) in today's pattern
+  if (st && st.kind === 'scalevar') {
+    const pat = state.day.svPat || SV_ORDER[0], minor = pat === '3rds' || pat === '3note' ? 'melodic' : 'harmonic', V = S.VARIATIONS[pat];
+    return ['major', minor].map(t => { const it = itemOf(ref(t), key); return { ...it, pat, short: (t === 'major' ? 'Major ' : t === 'melodic' ? 'Mel. min ' : 'Harm. min ') + V.label.replace('Broken ', '').replace('3-note groups', 'groups of 3'), label: it.label + ', ' + V.label.toLowerCase() }; });
+  }
+  // core scales split over two days: A and B, with one review item from A on B days
+  if (st && st.kind === 'scales' && st.split) {
+    const ab = state.day.coreAB || 'A', types = CORE_AB[ab].slice();
+    const out = types.map(t => itemOf(ref(t), key));
+    if (ab === 'B') { const r = itemOf(ref(coreReview(key)), key); out.push({ ...r, short: 'Review: ' + (SHORT[r.type] || typeLabel(r.type)), label: 'Review: ' + r.label }); }
+    return out;
+  }
+  return state.scaleList.filter(x => only ? only.includes(x.type) : x.on).map(x => itemOf(x, key));
 }
-function currentScaleItem() { const it = scaleItems(); return it[clamp(state.day.scales.i, 0, it.length - 1)] || null; }
-function getScale(tonic, type, oct, start) {
+function currentScaleItem() { const it = scaleItems(); return it[clamp(scDay().i, 0, it.length - 1)] || null; }
+// pat: a scale variation (broken thirds, …) made from the scale's notes; it has its own stats, fingering and runs
+function getScale(tonic, type, oct, start, pat) {
   let starts = S.startOctaves(tonic, type, oct);
   while (!starts.length && oct > 1) { oct--; starts = S.startOctaves(tonic, type, oct); }
   if (!starts.includes(start)) start = starts[0];
-  const notes = S.scaleNotes(tonic, type, oct, start);
-  const skey = [tonic, type, oct, start].join('|');
+  let notes = S.scaleNotes(tonic, type, oct, start), groups = null;
+  if (pat) ({ notes, groups } = S.variation(notes, pat));
+  const skey = [tonic, type, oct, start].join('|') + (pat ? '|' + pat : '');
   const ovs = state.fing.ov[skey] || {};
   const options = S.fingeringOptions(notes, ovs);
   const chosen = options.find(o => o.id === (state.fing.prefs[skey] || 'default')) || options[0];
-  return { tonic, type, oct, start, starts, notes, skey, ovs, options, chosen };
+  return { tonic, type, oct, start, starts, notes, skey, ovs, options, chosen, pat, groups };
 }
 function drawScore(box, D, onEdit) {
-  const { abc, spans } = S.toAbc(D.notes, D.chosen.result.states, D.tonic, D.type);
+  const { abc, spans } = S.toAbc(D.notes, D.chosen.result.states, D.tonic, D.type, { group: D.pat === '3note' ? 3 : 0 });
   const w = box.clientWidth || 700;
   try {
     ABCJS.renderAbc(box, abc, {
@@ -1606,6 +1664,13 @@ function troubleSpots(D) {
   let spots = [];
   prob.forEach((p, i) => {
     if (!p) return;
+    if (D.pat) {
+      // in a variation the trouble is the leap into the note: underline the pair (or the 3-note group) it ends
+      const g = D.pat === '3note' && D.groups ? D.groups.find(([x, y]) => i >= x && i <= y && i > x) || D.groups.find(([x, y]) => i >= x && i <= y) : null;
+      const a = g ? g[0] : Math.max(0, i - 1), b = g ? g[1] : i;
+      spots.push({ a, b, s0: i, i, sev: p.meanAbs * p.off + p.slow * 10 + p.hes * 8, p });
+      return;
+    }
     let s0 = i, e = i;
     if (p.hes >= 3 && p.off < 3) { spots.push({ a: Math.max(0, i - 1), b: i, s0: i, i, sev: p.hes * 8, p }); return; }
     while (s0 > 0 && same(s0 - 1, s0)) s0--;
@@ -1629,6 +1694,7 @@ function troubleSpots(D) {
     if (t.p.hes >= 3 && t.p.off < 3 && t.p.slow < 3) text = `You tend to hesitate going into ${noteName(D.notes[t.i])}: held up in ${t.p.hes} of the last ${t.p.hesOf} runs.`;
     else if (t.p.slow >= 3 && t.p.off < 3) text = `Slow to settle on ${noteName(D.notes[t.i])}: over 3 seconds in ${t.p.slow} of the last ${runs.length} Check runs.`;
     else if (Math.abs(ln) >= 8 && t.s0 < t.i + 1 && m.b > t.s0) text = `From ${nm} the notes lean ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢): the hand position set there is off. Off in ${t.p.off} of the last ${t.p.of} runs.`;
+    else if (D.pat && t.i > 0 && t.p.off >= 3) { const d = D.notes[t.i].midi - D.notes[t.i - 1].midi, li = Math.abs(lean[t.i]); text = `The ${d > 0 ? 'leap up' : 'drop'} from ${noteName(D.notes[t.i - 1])} to ${noteName(D.notes[t.i])} lands ${li >= 8 ? (lean[t.i] > 0 ? 'sharp' : 'flat') + ` (about ${lean[t.i] > 0 ? '+' : '−'}${Math.round(li)}¢)` : 'unsteadily'}, off in ${t.p.off} of the last ${t.p.of} runs. Hear ${noteName(D.notes[t.i])} before you move.`; }
     else if (Math.abs(ln) >= 8) text = `${noteName(D.notes[t.i])} lands ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢), off in ${t.p.off} of the last ${t.p.of} runs.`;
     else text = `${noteName(D.notes[t.i])} is unsteady: off by about ${Math.round(t.p.meanAbs)}¢ in ${t.p.off} of the last ${t.p.of} runs.`;
     const land = Math.max(1, t.s0), dep = land - 1;
@@ -1671,8 +1737,12 @@ function mountScalesStep(el, ctx, st) {
   state.day.checked = state.day.checked || {};
   const LF = () => state.settings.listenFirst !== false;
   const restartDrone = () => { if (A.Drone.playing && droneOwner === ctx.drone.key) startDrone(ctx.drone.get(), ctx.drone.key); const p = $('#p-drone'); if (p && p._redraw) p._redraw(); };
-  const tempoOf = t => P.tempo[t] || 60, targetOf2 = t => P.target[t] || 80;
-  const npbOf = t => S.TYPES[t].chord ? 1 : 2;   // arpeggios in crotchets, scales in quavers
+  // tempos and targets are kept per item kind; a variation has its own, starting from the scale's target with the
+  // same notes a second (pairs in quavers, 3-note groups in triplets), a little slower for the wide fourths and sixths
+  const tk = it => it.pat ? it.type + ':' + it.pat : it.type;
+  const tempoOf = it => P.tempo[tk(it)] || 60;
+  const targetOf2 = it => P.target[tk(it)] || (it.pat ? Math.round((P.target[it.type] || 80) * (it.pat === '3note' ? 2 / 3 : it.pat === '4ths' || it.pat === '6ths' ? 0.85 : 1)) : 80);
+  const npbOf = it => it.pat === '3note' ? 3 : it.pat ? 2 : S.TYPES[it.type].chord ? 1 : 2;   // arpeggios in crotchets, scales in quavers
   const stopRun = (keepMarks, keepLook) => {
     traceHush = false; stepTarget = null; el.classList.remove('running'); A.Mic.expect = null;
     if (!keepLook && paGuide) paGuide = null;
@@ -1687,22 +1757,22 @@ function mountScalesStep(el, ctx, st) {
   let D = null, it = null;
   const draw = () => {
     stopRun();
-    const items = scaleItems(), sc = state.day.scales;
+    const items = scaleItems(), sc = scDay();
     sc.i = clamp(sc.i, 0, Math.max(0, items.length - 1));
     it = items[sc.i];
     if (!it) { el.innerHTML = '<p class="muted">No scales are selected for today’s list.</p><button id="sc-edit">Choose scales</button>'; $('#sc-edit', el).onclick = drawEdit; return; }
     const allDone = items.every(x => sc.done[x.type]);
     const last = sc.i === items.length - 1;
-    D = getScale(it.tonic, it.type, it.oct, it.start);
-    const bpm = tempoOf(it.type), tgt = targetOf2(it.type), bests = state.day.best || {}, best = bests[D.skey];
+    D = getScale(it.tonic, it.type, it.oct, it.start, it.pat);
+    const bpm = tempoOf(it), tgt = targetOf2(it), bests = state.day.best || {}, best = bests[D.skey];
     const checked = state.day.checked[D.skey];
     el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
-      <div class="scales pills"><ol class="check" style="margin-right:40px">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[x.type] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}" title="${esc(x.label)}"><span class="b">${sc.done[x.type] ? '✓' : ''}</span><span>${SHORT[x.type] || esc(x.label)}</span>${pillBadge(bests[getScale(x.tonic, x.type, x.oct, x.start).skey])}</li>`).join('')}</ol>
+      <div class="scales pills"><ol class="check" style="margin-right:40px">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[x.type] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}" title="${esc(x.label)}"><span class="b">${sc.done[x.type] ? '✓' : ''}</span><span>${x.short ? esc(x.short) : SHORT[x.type] || esc(x.label)}</span>${pillBadge(bests[getScale(x.tonic, x.type, x.oct, x.start).skey])}</li>`).join('')}</ol>
       <div><div class="score" id="sc-score" style="position:relative"></div>
         <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
         <div class="playrow"><button class="primary" id="pa-go">${I.play} ${checked ? 'Play along' : 'Check run'}</button>${checked ? '' : '<button class="ghost small" id="pa-skip" title="Go straight to the timed play-along">skip</button>'}
-          <span class="muted small">target ♩</span><input type="number" id="pa-tgt" value="${tgt}" min="30" max="240" style="width:72px" aria-label="Target tempo">
-          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${npbOf(it.type) === 1 ? 'One note' : 'Two notes'} to a beat at the target is full speed.` : 'First, an untimed Check run: each note moves on once you’ve held it within 8¢. Replay an earlier note to go back to it.'}</span>
+          <span class="muted small">target ${npbOf(it) === 3 ? "♩." : "♩"}</span><input type="number" id="pa-tgt" value="${tgt}" min="30" max="240" style="width:72px" aria-label="Target tempo">
+          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${['', 'One note', 'Two notes', 'Three notes'][npbOf(it)]} to a beat at the target is full speed.` : 'First, an untimed Check run: each note moves on once you’ve held it within 8¢. Replay an earlier note to go back to it.'}</span>
           <span class="small" id="pa-best">${bestHtml(best)}</span></div>
         ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
     drawScore($('#sc-score', el), D, draw);
@@ -1720,7 +1790,7 @@ function mountScalesStep(el, ctx, st) {
       if (!last) sc.i++; else toast('All scales ticked off for today');
       save(); draw(); restartDrone();
     };
-    $('#pa-tgt', el).onchange = e => { P.target[it.type] = clamp(+e.target.value || 80, 30, 240); save(); };
+    $('#pa-tgt', el).onchange = e => { P.target[tk(it)] = clamp(+e.target.value || 80, 30, 240); save(); };
     const sk = $('#pa-skip', el); if (sk) sk.onclick = () => { state.day.checked[D.skey] = 'skipped'; save(); draw(); };
     $('#pa-go', el).onclick = () => {
       if (run) { stopRun(); setGo(false); $('#pa-res', el).textContent = 'Stopped.'; return; }
@@ -1753,7 +1823,7 @@ function mountScalesStep(el, ctx, st) {
       if (b.dataset.x === 'loop') startLoop(idxs[0], idxs[idxs.length - 1]);
     };
   }
-  const sc_i = () => state.day.scales.i;
+  const sc_i = () => scDay().i;
   const markPill = (i, b) => { const li = $$('.check li', el)[i]; if (!li) return; const old = $('.gb', li); if (old) old.remove(); li.insertAdjacentHTML('beforeend', pillBadge(b)); };
   const setGo = (on, label) => { const b = $('#pa-go', el); if (b) { b.innerHTML = on ? I.stop + ' Stop' : I.play + ' ' + (label || (state.day.checked[D.skey] ? 'Play along' : 'Check run')); b.classList.toggle('primary', !on); } const s2 = $('#pa-skip', el); if (s2) s2.hidden = on || !!state.day.checked[D.skey]; };
   const noteEls = () => { const e = $$('#sc-score .abcjs-note', el); return e.length === D.notes.length ? e : []; };
@@ -1866,7 +1936,7 @@ function mountScalesStep(el, ctx, st) {
     autoResume();
     if (!A.Mic.running && !(await startMic())) { toast('The play-along needs the microphone'); return; }
     stopRun();
-    const c = A.getCtx(), tgtBpm = targetOf2(it.type), npb = npbOf(it.type), uT = 60 / tgtBpm / npb, N = D.notes.length;
+    const c = A.getCtx(), tgtBpm = targetOf2(it), npb = npbOf(it), uT = 60 / tgtBpm / npb, N = D.notes.length;
     const { info, J } = tuning(), lf = LF();
     const T = D.notes.map(n => targetOf(n.midi, info, J));
     run = { els: noteEls(), marks: [], raf: 0 };
@@ -1953,8 +2023,8 @@ function mountScalesStep(el, ctx, st) {
     autoResume();
     if (!A.Mic.running && !(await startMic())) { toast('This needs the microphone'); return; }
     stopRun();
-    const goal = targetOf2(it.type), bpm = bpmIn || Math.max(40, Math.round(goal * 0.7 / 2) * 2);
-    const c = A.getCtx(), beat = 60 / bpm, npb = npbOf(it.type), u = beat / npb, idx = []; for (let i = a; i <= b; i++) idx.push(i);
+    const goal = targetOf2(it), bpm = bpmIn || Math.max(40, Math.round(goal * 0.7 / 2) * 2);
+    const c = A.getCtx(), beat = 60 / bpm, npb = npbOf(it), u = beat / npb, idx = []; for (let i = a; i <= b; i++) idx.push(i);
     const m = state.metro, count = m.beats >= 2 ? m.beats : 4;
     A.Metro.stop(); metroOwner = st.id; state.tempo[st.id] = bpm;
     A.Metro.start({ bpm, beats: count, sub: 1, accent: m.accent, ramp: { on: false }, muted: !m.sound });
@@ -2009,10 +2079,13 @@ function mountScalesStep(el, ctx, st) {
   const drawEdit = () => {
     stopRun();
     const own = route === 'practice' && curStep() && curStep().scaleTypes;
+    const split = route === 'practice' && curStep() && curStep().split, sv = route === 'practice' && curStep() && curStep().kind === 'scalevar';
     el.innerHTML = `<div class="row"><b class="grow">${own ? 'Scale list for ' + esc(curStep().name) + (usesSat() ? ' (Saturdays)' : '') : 'Today’s scale list'}</b><button class="primary" id="se-done">Done</button></div>
       <div class="row" style="margin:8px 0 12px"><span class="muted">Key of the week</span><select id="se-kow">${MAJ_KEYS.map(k => `<option value="${k}" ${k === state.settings.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select><span class="muted small">Major and minor both start on this note.</span></div>
-      <ol class="check" style="grid-auto-flow:row">${state.scaleList.map((x, i) => { const on = own ? own.includes(x.type) : x.on; return `<li data-i="${i}" class="${on ? 'done' : ''}"><span class="b">${on ? '✓' : ''}</span><span>${S.TYPES[x.type].label}</span></li>`; }).join('')}</ol>`;
-    $('#se-kow', el).onchange = e => { state.settings.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; save(); };
+      ${split ? `<p class="muted small" style="margin:0 0 10px">${esc(curStep().name)} splits the list over two days. Day A: ${CORE_AB.A.map(t => S.TYPES[t].label.toLowerCase()).join(', ')}. Day B: ${CORE_AB.B.map(t => S.TYPES[t].label.toLowerCase()).join(', ')}, and a review of the Day A item with the most trouble spots. Today is Day ${state.day.coreAB || 'A'}; switch from the menu. ${curStep().kind === 'scalevar' ? '' : 'The ticks below are the list used elsewhere (the Scales tool).'}</p>` : ''}
+      ${sv ? `<p class="muted small" style="margin:0 0 10px">Scale variations play the major and a minor of the key of the week, in today’s pattern (broken thirds, fourths, 3-note groups, sixths, one a day in turn). Pick another pattern for today from the menu.</p>` : ''}
+      ${sv ? '' : `<ol class="check" style="grid-auto-flow:row">${state.scaleList.map((x, i) => { const on = own ? own.includes(x.type) : x.on; return `<li data-i="${i}" class="${on ? 'done' : ''}"><span class="b">${on ? '✓' : ''}</span><span>${S.TYPES[x.type].label}</span></li>`; }).join('')}</ol>`}`;
+    $('#se-kow', el).onchange = e => { state.settings.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; state.day.svSc = null; state.day.coreReview = null; save(); };
     $$('.check li', el).forEach(li => li.onclick = () => {
       const x = state.scaleList[+li.dataset.i];
       if (own) { const j = own.indexOf(x.type); if (j >= 0) { if (own.length > 1) own.splice(j, 1); } else own.push(x.type); state.day.scales = { i: 0, done: {} }; }
@@ -2171,8 +2244,11 @@ function mountPieces(el, st) {
     // a one-piece step: pick today's piece from the list (remembered), the others tucked away
     const one = st && st.onePiece && state.pieces.length > 1 && !editing;
     if (one) state.day.piece = clamp(state.day.piece != null ? state.day.piece : state.ui.onePiece || 0, 0, state.pieces.length - 1);
-    const shown = one ? [state.pieces[state.day.piece]] : state.pieces;
-    el.innerHTML = `<button class="icon ghost more" aria-label="${editing ? 'Finish editing' : 'Edit pieces'}">${editing ? '✓' : I.edit}</button><h3>${one ? 'Today’s piece' : 'Current pieces'}</h3>
+    // older pieces: everything but the main piece (the one picked for the main-piece step)
+    const other = st && st.otherPieces && !editing, mainI = clamp(state.day.piece != null ? state.day.piece : state.ui.onePiece || 0, 0, Math.max(0, state.pieces.length - 1));
+    const shown = one ? [state.pieces[state.day.piece]] : other ? state.pieces.filter((_, i) => i !== mainI || state.pieces.length === 1) : state.pieces;
+    el.innerHTML = `<button class="icon ghost more" aria-label="${editing ? 'Finish editing' : 'Edit pieces'}">${editing ? '✓' : I.edit}</button><h3>${one ? (st.name === 'Main piece' ? 'Main piece' : 'Today’s piece') : other ? 'Older pieces' : 'Current pieces'}</h3>
+      ${other && state.pieces.length <= 1 ? '<p class="muted small">Add pieces you’re keeping up (other movements, pieces you’ve learned) with the edit button. The main piece is left out of this list.</p>' : ''}
       ${one ? `<div class="seg-ctl" style="margin:0 0 12px">${state.pieces.map((p, i) => `<button class="${i === state.day.piece ? 'on' : ''}" data-pk="${i}">${esc(p.name.length > 28 ? p.name.slice(0, 26) + '…' : p.name)}</button>`).join('')}</div>` : ''}
       <div class="pieces">${shown.map((p, i) => editing
         ? `<div class="piece"><input class="plain" data-i="${i}" data-f="name" value="${esc(p.name)}" style="font-weight:700;font-size:18px" aria-label="Piece name"><input class="plain muted" data-i="${i}" data-f="focus" value="${esc(p.focus)}" placeholder="What to focus on" aria-label="Focus"><div class="row"><span class="grow"></span><button class="ghost" data-del="${i}">Remove</button></div></div>`
@@ -2289,7 +2365,7 @@ function vSettings(c) {
   segOn('st-full', v => { s.autoFull = v === '1'; });
   segOn('st-lf', v => { s.listenFirst = v === '1'; });
   segOn('st-aec', v => { s.aec = v === '1'; A.Mic.restart(s.aec).catch(() => {}); });
-  $('#st-kow').onchange = e => { s.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; save(); };
+  $('#st-kow').onchange = e => { s.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; state.day.svSc = null; state.day.coreReview = null; save(); };
   $('#st-a').onchange = e => { s.aRef = +e.target.value; A.setARef(s.aRef); save(); };
   $('#st-day').onchange = e => { s.dayStart = +e.target.value; save(); };
   $('#st-restart').onclick = () => { if (!twoTap('restart', 'Tap again to restart today')) return; pauseTimer(); stopStepAudio(); state.day = null; ensureDay(); go('practice'); };
@@ -2305,6 +2381,7 @@ function vSettings(c) {
 /* ================= boot ================= */
 ensureDay(); checkAway();
 if (state.day && !state.day.plan) { if (planFor() === 'sat') setPlan('sat'); else state.day.plan = 'main'; }
+if (state.day && !state.day.svPat) { state.day.svPat = SV_ORDER[state.sv.next]; state.day.coreAB = state.coreNext || 'A'; }
 if (state.day && !state.day.alt) {
   const cur = curStep() && curStep().id;
   state.day.alt = {}; state.altLast = state.altLast || {};

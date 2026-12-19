@@ -108,6 +108,29 @@
     return up.concat(down);
   }
 
+  // Scale variations, built from a scale's own notes (so the descending form of a melodic minor is kept):
+  // S = the ascending scale, D = the descending form, both indexed from the bottom (S[0] tonic … S[n] top).
+  // Broken intervals go up in pairs (S[i], S[i+k]) to the top, then down in pairs (D[i], D[i−k]) starting a step
+  // below it, ending on the tonic; 3-note groups the same way. Starting the way down a step below the top keeps
+  // every group whole and never repeats a note (…A C | B G A F… in broken thirds).
+  const VARIATIONS = {
+    '3rds': { label: 'Broken thirds', step: 2 },
+    '4ths': { label: 'Broken fourths', step: 3 },
+    '3note': { label: '3-note groups', step: 1, group: 3 },
+    '6ths': { label: 'Broken sixths', step: 5 }
+  };
+  function variation(notes, pat) {
+    const V = VARIATIONS[pat], n = (notes.length - 1) / 2;
+    if (!V || n !== Math.floor(n)) return { notes, groups: null };
+    const Sx = notes.slice(0, n + 1), Dx = i => notes[2 * n - i], span = V.group ? 2 : V.step;
+    const gs = [];
+    for (let i = 0; i + span <= n; i++) gs.push(V.group ? [Sx[i], Sx[i + 1], Sx[i + 2]] : [Sx[i], Sx[i + span]]);
+    for (let i = n - 1; i - span >= 0; i--) gs.push(V.group ? [Dx(i), Dx(i - 1), Dx(i - 2)] : [Dx(i), Dx(i - span)]);
+    const out = [], groups = [];
+    gs.forEach(g => { groups.push([out.length, out.length + g.length - 1]); out.push(...g); });
+    return { notes: out, groups };
+  }
+
   function plainSpelling(n) {
     const name = LETTERS[n.li] + n.acc;
     if (Math.abs(n.acc) <= 1 && !['F-1', 'C-1', 'E1', 'B1'].includes(name)) return n;
@@ -324,10 +347,13 @@
     let cur = {};
     let lastPos = null;
     // scales in quavers, 8 to a bar; arpeggios in crotchets, one chord's worth (3 or 4 notes) to a bar
-    const perBar = T.chord ? T.chord.length : 8, len = T.chord ? '2' : '', lastLen = '4';
+    // 3-note groups: quavers beamed in threes (a dotted-crotchet beat), four groups to a bar; no triplet signs, which
+    // would sit on top of the finger numbers
+    const trip = opts.group === 3;
+    const perBar = trip ? 12 : T.chord ? T.chord.length : 8, len = T.chord ? '2' : '', lastLen = trip ? '3' : '4';
     notes.forEach((n, i) => {
       if (i > 0 && i % perBar === 0) { body += ' | '; cur = {}; }
-      else if (T.chord ? i > 0 : (i > 0 && i % (perBar / 2) === 0)) body += ' ';
+      else if (trip ? i > 0 && i % 3 === 0 : T.chord ? i > 0 : (i > 0 && i % (perBar / 2) === 0)) body += ' ';
       const key = n.li + ':' + n.oct;
       const have = key in cur ? cur[key] : (sig[n.li] || 0);
       let acc = '';
@@ -356,7 +382,7 @@
     if (alt && Math.abs(keySignature(alt, minor).count) < a) return alt;
     return tonic;
   }
-  const API = { bestSpelling, TYPES, TONICS, STRINGS, OPEN, scaleNotes, startOctaves, lowestStartOct, finger, fingeringOptions, toAbc,
+  const API = { VARIATIONS, variation, bestSpelling, TYPES, TONICS, STRINGS, OPEN, scaleNotes, startOctaves, lowestStartOct, finger, fingeringOptions, toAbc,
     keySignature, isReasonableKey, prettyName, noteLabel, posOf, ordinal, spellDegrees, parseName, pcOf, LETTERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Scales = API;
