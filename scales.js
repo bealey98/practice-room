@@ -365,8 +365,10 @@
         if (st.f !== 0 && st.pos !== lastPos) { deco = '"_' + ROMAN[st.pos] + '"' + deco; lastPos = st.pos; }
       }
       const isLast = i === notes.length - 1;
+      const sl = opts.slurs || [], open_ = sl.some(g => g[0] === i), close_ = sl.some(g => g[1] === i);
+      if (open_) body += '(';
       const start = head.length + body.length;
-      body += deco + acc + abcPitch(n) + (isLast ? lastLen : len);
+      body += deco + acc + abcPitch(n) + (isLast ? lastLen : len) + (close_ ? ')' : '');
       spans.push({ start, end: head.length + body.length });
     });
     body += ' |]';

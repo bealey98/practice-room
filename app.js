@@ -165,6 +165,47 @@ if (!state.svV) {
 }
 state.sv = Object.assign({ next: 0 }, state.sv);
 const SV_ORDER = ['3rds', '4ths', '3note', '6ths'];
+/* Daily variety. Vibrato/finger work alternate strictly; the core scales' Day A/B and the scale variation are picked
+   each day from what's left in their current round (both A and B every two practised days, all four variations
+   every four, no variation twice running, no core day three times running), choosing the combination whose pairings
+   (with each other and with vibrato or finger work) were seen longest ago. So the cycles never lock together.
+   A day's choices only count once you've practised that section (over a minute). */
+function schedCycles() { return { ab: ['A', 'B'], sv: SV_ORDER, fw: [1, 2, 3, 4] }; }
+function schedCands(sc, c, items) {
+  const r = sc.round[c] = sc.round[c] || [];
+  let rem = items.filter(x => !r.includes(x));
+  if (!rem.length) { sc.round[c] = []; rem = items.slice(); if (items.length > 2) rem = rem.filter(x => x !== sc.last[c]); }
+  if (items.length === 2 && sc.streak[c] >= 2) rem = rem.filter(x => x !== sc.last[c]);
+  return rem.length ? rem : items.slice();
+}
+function schedPick(sc, v) {
+  const C = schedCycles(), ca = schedCands(sc, 'ab', C.ab), cs = schedCands(sc, 'sv', C.sv), cf = v === 'fingers' ? schedCands(sc, 'fw', C.fw) : [null];
+  // natural order first (alternate, next in turn), so ties keep the familiar sequence
+  const nat = (items, last) => { const i = items.indexOf(last); return items.slice(i + 1).concat(items.slice(0, i + 1)); };
+  const oa = nat(C.ab, sc.last.ab).filter(x => ca.includes(x)), os = nat(C.sv, sc.last.sv).filter(x => cs.includes(x)), of = v === 'fingers' ? nat(C.fw, sc.last.fw).filter(x => cf.includes(x)) : [null];
+  const age = (f) => { for (let i = sc.hist.length - 1; i >= 0; i--) if (f(sc.hist[i])) return sc.hist.length - i; return 99; };
+  let best = null;
+  for (const ab of oa) for (const sv of os) for (const fw of of) {
+    let score = Math.min(age(h => h.v === v && h.ab === ab), 12) + Math.min(age(h => h.v === v && h.sv === sv), 12) + Math.min(age(h => h.ab === ab && h.sv === sv), 12);
+    if (fw != null) score += Math.min(age(h => h.fw === fw && h.sv === sv), 12) + Math.min(age(h => h.fw === fw && h.ab === ab), 12);
+    if (!best || score > best.score) best = { ab, sv, fw, score };
+  }
+  return best || { ab: oa[0] || 'A', sv: os[0] || SV_ORDER[0], fw: of[0] };
+}
+function schedState() { return (state.sched = Object.assign({ round: {}, last: {}, streak: {}, hist: [] }, state.sched)); }
+function schedPlan() {
+  const d = state.day, sc = schedState();
+  const vib = state.routine.find(x => x.alt === 'vib' && d.alt && d.alt.vib === x.id), v = vib ? vib.kind : 'vibrato';
+  const pk = schedPick(sc, v);
+  d.svPat = pk.sv; d.coreAB = pk.ab; d.svSc = null; d.coreReview = null; if (pk.fw != null && !d.fwDrill) d.fwDrill = pk.fw;
+}
+function schedCommit(prev, did) {
+  const sc = schedState(), vib = state.routine.find(x => x.alt === 'vib' && prev.alt && prev.alt.vib === x.id), v = vib ? vib.kind : null;
+  const put = (c, x) => { if (x == null) return; (sc.round[c] = sc.round[c] || []).push(x); sc.streak[c] = sc.last[c] === x ? (sc.streak[c] || 1) + 1 : 1; sc.last[c] = x; };
+  const ab = prev.coreAB && did('scales') ? prev.coreAB : null, sv = prev.svPat && did('scalevar') ? prev.svPat : null, fw = v === 'fingers' && prev.fwDrill && did('fingers') ? prev.fwDrill : null;
+  put('ab', ab); put('sv', sv); put('fw', fw);
+  if (ab || sv || fw) { sc.hist.push({ v, ab, sv, fw }); sc.hist = sc.hist.slice(-40); }
+}
 const CORE_AB = { A: ['major', 'melodic', 'arpMajor', 'arpDom7'], B: ['harmonic', 'arpMinor', 'arpDim7'] };
 const usesSat = () => !!(state.day && state.day.plan === 'sat' && state.satSteps && state.satSteps.length);
 // which member of an alternating group is in today's routine
@@ -254,10 +295,10 @@ function ensureDay() {
     if (rec.some(r => r.el > 0 || r.done)) { state.history.unshift({ date: state.day.date, steps: rec }); state.history = state.history.slice(0, 120); }
   }
   const prev = state.day, did = kind => { if (!prev || !prev.prog) return false; const s = state.routine.find(x => x.kind === kind); return !!(s && prev.prog[s.id] && prev.prog[s.id].el > 60); };
-  if (prev && prev.svPat && did('scalevar')) state.sv.next = (SV_ORDER.indexOf(prev.svPat) + 1) % 4;
-  if (prev && prev.coreAB && prev.plan !== 'sat' && did('scales')) state.coreNext = prev.coreAB === 'A' ? 'B' : 'A';
-  state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor(), svPat: SV_ORDER[state.sv.next], coreAB: state.coreNext || 'A' };
+  if (prev && prev.plan !== 'sat') schedCommit(prev, did);
+  state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
   pickAlts();
+  schedPlan();
   save();
   return true;
 }
@@ -1367,7 +1408,7 @@ function mountTrace(el, o) {
       g.beginPath(); g.moveTo(0, ty); g.lineTo(W - 56, ty); g.stroke(); g.setLineDash([]);
       if (inS || L.mode === 'chromatic') { g.fillStyle = deg === 0 ? col.acc : col.mute; g.fillText(info.name(((m % 12) + 12) % 12) + (Math.floor(m / 12) - 1), W - 50, ty); }
     }
-    if (stepTarget && !G && !look) {   // a Check run or exercise: the note to hold, with its ±8¢ band
+    if (stepTarget && !G && !look) {   // a Check run or exercise: the note to hold, with its ±12¢ band
       const a2 = y(stepTarget.tgt + stepTarget.gate / 100), b2 = y(stepTarget.tgt - stepTarget.gate / 100);
       g.fillStyle = col.acc; g.globalAlpha = 0.18; g.fillRect(0, a2, W - 56, Math.max(3, b2 - a2)); g.globalAlpha = 0.9;
       g.strokeStyle = col.acc; g.lineWidth = 1.5; g.beginPath(); g.moveTo(0, y(stepTarget.tgt)); g.lineTo(W - 56, y(stepTarget.tgt)); g.stroke(); g.globalAlpha = 1;
@@ -1461,6 +1502,40 @@ function scaleItems() {
   }
   return state.scaleList.filter(x => only ? only.includes(x.type) : x.on).map(x => itemOf(x, key));
 }
+// Bowing of the day, per scale: separate bows half the time, one bow per octave a quarter, something else a quarter.
+// Each kind of item draws from its own shuffled bag of eight (4 separate, 2 per octave, 2 others), so the mix holds
+// over a week or two without long runs of one bowing. In scale variations a bow per octave would be 14–21 notes, so
+// there the quarter is each pair (or group of 3) in one bow, and the other quarter two groups to a bow.
+const BOW_LABEL = { sep: 'separate bows', oct: 'one bow per octave', slur2: '2 notes to a bow', slur4: '4 notes to a bow', whole: 'up in one bow, down in one', grp: 'each group in one bow', two: 'two groups to a bow' };
+function bowFor(it) {
+  const key = it.type + (it.pat ? ':' + it.pat : ''), day = state.day.bow = state.day.bow || {};
+  if (day[key]) return day[key];
+  const B = state.bowBag = state.bowBag || {}, O = state.bowOther = state.bowOther || {};
+  if (!B[key] || !B[key].length) {
+    const bag = ['sep', 'sep', 'sep', 'sep', 'oct', 'oct', 'other', 'other'];
+    for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
+    B[key] = bag;
+  }
+  let b = B[key].shift();
+  const chord = !it.pat && S.TYPES[it.type].chord;
+  if (b === 'oct' && it.pat) b = 'grp';
+  if (b === 'other') { const opts = it.pat ? ['two'] : chord ? ['slur2', 'whole'] : ['slur2', 'slur4']; O[key] = ((O[key] || 0) + 1) % opts.length; b = opts[O[key]]; }
+  day[key] = b; save();
+  return b;
+}
+// the slurs for a bowing: [first, last] note of each bow (single notes need none)
+function slursOf(D, bow) {
+  const N = D.notes.length, out = [];
+  const every = k => { for (let i = 0; i < N; i += k) if (Math.min(N - 1, i + k - 1) > i) out.push([i, Math.min(N - 1, i + k - 1)]); };
+  const chord = S.TYPES[D.type].chord;
+  if (bow === 'slur2') every(2);
+  else if (bow === 'slur4') every(4);
+  else if (bow === 'oct') every(chord ? chord.length : S.TYPES[D.type].chromatic ? 12 : 7);
+  else if (bow === 'whole') { const top = (N - 1) / 2; out.push([0, top], [top + 1, N - 1]); }
+  else if (bow === 'grp' && D.groups) D.groups.forEach(g => out.push(g));
+  else if (bow === 'two' && D.groups) for (let i = 0; i < D.groups.length; i += 2) out.push([D.groups[i][0], (D.groups[i + 1] || D.groups[i])[1]]);
+  return out;
+}
 function currentScaleItem() { const it = scaleItems(); return it[clamp(scDay().i, 0, it.length - 1)] || null; }
 // pat: a scale variation (broken thirds, …) made from the scale's notes; it has its own stats, fingering and runs
 function getScale(tonic, type, oct, start, pat) {
@@ -1476,7 +1551,7 @@ function getScale(tonic, type, oct, start, pat) {
   return { tonic, type, oct, start, starts, notes, skey, ovs, options, chosen, pat, groups };
 }
 function drawScore(box, D, onEdit) {
-  const { abc, spans } = S.toAbc(D.notes, D.chosen.result.states, D.tonic, D.type, { group: D.pat === '3note' ? 3 : 0 });
+  const { abc, spans } = S.toAbc(D.notes, D.chosen.result.states, D.tonic, D.type, { group: D.pat === '3note' ? 3 : 0, slurs: D.bow ? slursOf(D, D.bow) : null });
   const w = box.clientWidth || 700;
   try {
     ABCJS.renderAbc(box, abc, {
@@ -1586,7 +1661,32 @@ function scoreScaleRun(frames, T, o) {
     const v = core[k];
     let w = v.filter(d => d.t >= n.onset + Math.min(0.06, 0.2 * dur) && d.t <= n.onset + Math.max(0.12, 0.6 * dur));
     if (w.length < 2) w = v;
-    if (w.length >= 2) { let dv = (med(w.map(d => d.midi)) - T[k]) * 100; if (Math.abs(dv - 1200) < 60) dv -= 1200; else if (Math.abs(dv - 1902) < 60) dv -= 1902; n.dev = dv; res.heard++; }
+    let oct = 0;
+    if (w.length >= 2) { let dv = (med(w.map(d => d.midi)) - T[k]) * 100; if (Math.abs(dv - 1200) < 60) oct = 1200; else if (Math.abs(dv - 1902) < 60) oct = 1902; dv -= oct; n.dev = dv; res.heard++; }
+    // Rolling: the pitch sliding one way after the note has landed. The finger going down (the first 80–100 ms,
+    // however long the note) and the next finger getting ready (the last 60 ms) are left out, as are quiet readings and
+    // notes too short to tell from the mic's own blur. A roll is a move of 10¢ or more from the first few
+    // readings (the landing) to the last third, in one direction (vibrato keeps turning back and doesn't count). A rolled note is
+    // marked by the worse end: where it landed if it rolled into tune, where it ended if it drifted away.
+    if (n.dev != null && dur > 0) {
+      const lo = n.onset + Math.max(0.08, Math.min(0.1, 0.15 * dur)), hi = n.onset + dur - 0.06, loud = med(v.map(d => d.rms || 0)) * 0.3;
+      const m = v.filter(d => d.t >= lo && d.t <= hi && (d.rms || 0) >= loud).map(d => (d.midi - T[k]) * 100 - oct);
+      if (hi - lo >= 0.15 && m.length >= 8) {
+        const sm = m.map((x, i) => med(m.slice(Math.max(0, i - 1), i + 2)));
+        // where it landed: the first few readings after the finger is down (about 70 ms); where it ended: the last third
+        const third = Math.max(2, Math.floor(sm.length / 3)), early = med(sm.slice(0, Math.max(3, Math.min(third, 4)))), mid = med(sm.slice(third, sm.length - third)), late = med(sm.slice(-third)), drift = late - early;
+        // one way: the middle sits between the ends (or level with one, within 3¢)
+        const oneWay = (mid - early) * Math.sign(drift) > -3 && (late - mid) * Math.sign(drift) > -3;
+        // not vibrato: count turns of 6¢ or more; a roll turns at most once, vibrato keeps turning
+        let dir = 0, hiV = sm[0], loV = sm[0], turns = 0;
+        for (const x of sm) {
+          if (dir === 0) { hiV = Math.max(hiV, x); loV = Math.min(loV, x); if (hiV - x >= 6) { dir = -1; loV = x; } else if (x - loV >= 6) { dir = 1; hiV = x; } }
+          else if (dir > 0) { if (x > hiV) hiV = x; else if (hiV - x >= 6) { turns++; dir = -1; loV = x; } }
+          else { if (x < loV) loV = x; else if (x - loV >= 6) { turns++; dir = 1; hiV = x; } }
+        }
+        if (Math.abs(drift) >= 10 && oneWay && turns <= 1) { n.roll = Math.round(drift); n.dev = Math.abs(early) >= Math.abs(late) ? early : late; }
+      }
+    }
     const snd = byNote[k].filter(d => d.rms > (A.Mic.thresh || 0.006));
     if (snd.length) { n.clar = med(snd.map(d => d.clarity || 0)); n.db = 20 * Math.log10(med(snd.map(d => d.rms)) + 1e-9); }
   });
@@ -1633,11 +1733,11 @@ const pillBadge = b => b ? `<em class="gb ${b.grade[0].toLowerCase()}" title="To
 const SHORT = { major: 'Major', harmonic: 'Harm. minor', melodic: 'Mel. minor', natural: 'Nat. minor', chromatic: 'Chromatic', arpMajor: 'Major arp.', arpMinor: 'Minor arp.', arpMaj7: 'Maj 7th arp.', arpMin7: 'Min 7th arp.', arpDom7: 'Dom. 7th', arpDim7: 'Dim. 7th' };
 /* ---- scale practice memory: how each note went in recent runs, to spot trouble ---- */
 const noteName = n => 'CDEFGAB'[n.li] + (n.acc > 0 ? '♯'.repeat(n.acc) : '♭'.repeat(-n.acc));
-function recordScaleRun(skey, kind, devs, settle, gaps) {
+function recordScaleRun(skey, kind, devs, settle, gaps, rolls) {
   const all = state.scaleStats = state.scaleStats || {};
   const r = all[skey] = all[skey] || { runs: [] };
   const rd = v => v == null ? null : Math.round(v * 10) / 10;
-  r.runs.push({ t: Date.now(), kind, dev: devs.map(rd), settle: settle ? settle.map(rd) : null, gap: gaps ? gaps.map(v => v == null ? null : Math.round(v * 100) / 100) : null });
+  r.runs.push({ t: Date.now(), kind, dev: devs.map(rd), settle: settle ? settle.map(rd) : null, gap: gaps ? gaps.map(v => v == null ? null : Math.round(v * 100) / 100) : null, roll: rolls && rolls.some(Boolean) ? rolls : null });
   if (r.runs.length > 12) r.runs = r.runs.slice(-12);
   save();
 }
@@ -1657,7 +1757,8 @@ function troubleSpots(D) {
     const off = v.filter(x => Math.abs(x) > 12).length, meanAbs = mean(v.map(x => Math.min(60, Math.abs(x))));
     const slow = runs.map(r => r.settle && r.settle[i]).filter(x => x != null && x > 3).length;
     const gs = runs.map(r => r.gap && r.gap[i]).filter(x => x != null), hes = gs.filter(x => x >= 1.6).length;
-    if ((off >= 3 && (meanAbs > 12 || Math.abs(lean[i]) >= 8)) || slow >= 3 || hes >= 3) return { off, of: v.length, meanAbs, slow, hes, hesOf: gs.length };
+    const rl = runs.map(r => r.roll && r.roll[i]).filter(Boolean), rolls = rl.length;
+    if ((off >= 3 && (meanAbs > 12 || Math.abs(lean[i]) >= 8)) || slow >= 3 || hes >= 3 || rolls >= 3) return { off, of: v.length, meanAbs, slow, hes, hesOf: gs.length, rolls, rollUp: rl.filter(x => x > 0).length >= rl.length / 2 };
     return null;
   });
   const same = (j, k) => Math.sign(lean[j]) === Math.sign(lean[k]) && Math.abs(lean[j]) >= 5 && Math.abs(lean[j] - lean[k]) < 10;
@@ -1668,7 +1769,7 @@ function troubleSpots(D) {
       // in a variation the trouble is the leap into the note: underline the pair (or the 3-note group) it ends
       const g = D.pat === '3note' && D.groups ? D.groups.find(([x, y]) => i >= x && i <= y && i > x) || D.groups.find(([x, y]) => i >= x && i <= y) : null;
       const a = g ? g[0] : Math.max(0, i - 1), b = g ? g[1] : i;
-      spots.push({ a, b, s0: i, i, sev: p.meanAbs * p.off + p.slow * 10 + p.hes * 8, p });
+      spots.push({ a, b, s0: i, i, sev: p.meanAbs * p.off + p.slow * 10 + p.hes * 8 + (p.rolls || 0) * 8, p });
       return;
     }
     let s0 = i, e = i;
@@ -1677,7 +1778,7 @@ function troubleSpots(D) {
     while (e < n - 1 && same(e + 1, e)) e++;
     let a = Math.max(0, s0 - 1);
     if (e - a > 5) { a = Math.max(a, i - 3); e = Math.min(e, a + 5); }
-    spots.push({ a, b: e, s0, i, sev: p.meanAbs * p.off + p.slow * 10, p });
+    spots.push({ a, b: e, s0, i, sev: p.meanAbs * p.off + p.slow * 10 + (p.rolls || 0) * 8, p });
   });
   // merge overlapping phrases, keep the most severe description
   spots.sort((x, y) => x.a - y.a);
@@ -1691,7 +1792,8 @@ function troubleSpots(D) {
   return merged.filter(m => !hidden.includes(m.a + '-' + m.b)).sort((x, y) => y.sev - x.sev).slice(0, 2).map(m => {
     const t = m.top, ln = lean[t.s0], nm = noteName(D.notes[t.s0]);
     let text;
-    if (t.p.hes >= 3 && t.p.off < 3 && t.p.slow < 3) text = `You tend to hesitate going into ${noteName(D.notes[t.i])}: held up in ${t.p.hes} of the last ${t.p.hesOf} runs.`;
+    if (t.p.rolls >= 3 && t.p.rolls >= t.p.off) text = `You tend to roll onto ${noteName(D.notes[t.i])} (${t.p.rollUp ? 'sliding up' : 'sliding down'} after landing, in ${t.p.rolls} of the last ${runs.length} runs). Land it: from ${noteName(D.notes[Math.max(0, t.i - 1)])}, hear it first, then place the finger once.`;
+    else if (t.p.hes >= 3 && t.p.off < 3 && t.p.slow < 3) text = `You tend to hesitate going into ${noteName(D.notes[t.i])}: held up in ${t.p.hes} of the last ${t.p.hesOf} runs.`;
     else if (t.p.slow >= 3 && t.p.off < 3) text = `Slow to settle on ${noteName(D.notes[t.i])}: over 3 seconds in ${t.p.slow} of the last ${runs.length} Check runs.`;
     else if (Math.abs(ln) >= 8 && t.s0 < t.i + 1 && m.b > t.s0) text = `From ${nm} the notes lean ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢): the hand position set there is off. Off in ${t.p.off} of the last ${t.p.of} runs.`;
     else if (D.pat && t.i > 0 && t.p.off >= 3) { const d = D.notes[t.i].midi - D.notes[t.i - 1].midi, li = Math.abs(lean[t.i]); text = `The ${d > 0 ? 'leap up' : 'drop'} from ${noteName(D.notes[t.i - 1])} to ${noteName(D.notes[t.i])} lands ${li >= 8 ? (lean[t.i] > 0 ? 'sharp' : 'flat') + ` (about ${lean[t.i] > 0 ? '+' : '−'}${Math.round(li)}¢)` : 'unsteadily'}, off in ${t.p.off} of the last ${t.p.of} runs. Hear ${noteName(D.notes[t.i])} before you move.`; }
@@ -1728,6 +1830,14 @@ function drawSpots(box, D, spots, onPick) {
   });
 }
 
+// a small arrow under a note on the stave: the way its pitch rolled after landing
+function markRoll(noteEl, cents) {
+  if (!noteEl) return; const svg = noteEl.ownerSVGElement; if (!svg) return;
+  const b = noteEl.getBBox(), t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  t.setAttribute('x', b.x + b.width / 2); t.setAttribute('y', b.y + b.height + 14); t.setAttribute('text-anchor', 'middle');
+  t.setAttribute('class', 'roll-mark'); t.setAttribute('font-size', '13'); t.textContent = cents > 0 ? '↗' : '↘';
+  noteEl.parentNode.appendChild(t);
+}
 /* ---- the scales step: today's list, the stave, Check runs, play-along, and phrase exercises ---- */
 let traceHush = false;   // while a timed run is on (with "listen first"), the trace hides your pitch until it ends
 let stepTarget = null;   // during a Check run or exercise: { tgt, gate } for the note to hold, drawn on the trace
@@ -1750,7 +1860,7 @@ function mountScalesStep(el, ctx, st) {
     cancelAnimationFrame(run.raf);
     if (run.timed && metroOwner === st.id) A.Metro.stop();
     const p = $('#p-metro'); if (p && p._redraw) p._redraw();
-    if (!keepMarks) run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
+    if (!keepMarks) { run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; }); $$('.roll-mark', el).forEach(x => x.remove()); }
     run = null; A.Mic.expect = null;
   };
   cleanup.push(() => stopRun(true));
@@ -1764,15 +1874,16 @@ function mountScalesStep(el, ctx, st) {
     const allDone = items.every(x => sc.done[x.type]);
     const last = sc.i === items.length - 1;
     D = getScale(it.tonic, it.type, it.oct, it.start, it.pat);
+    if (route === 'practice') D.bow = bowFor(it);
     const bpm = tempoOf(it), tgt = targetOf2(it), bests = state.day.best || {}, best = bests[D.skey];
     const checked = state.day.checked[D.skey];
     el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
       <div class="scales pills"><ol class="check" style="margin-right:40px">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[x.type] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}" title="${esc(x.label)}"><span class="b">${sc.done[x.type] ? '✓' : ''}</span><span>${x.short ? esc(x.short) : SHORT[x.type] || esc(x.label)}</span>${pillBadge(bests[getScale(x.tonic, x.type, x.oct, x.start).skey])}</li>`).join('')}</ol>
       <div><div class="score" id="sc-score" style="position:relative"></div>
-        <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
+        <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct${D.bow ? `<span class="muted" style="font-weight:400"> · ${BOW_LABEL[D.bow]}</span>` : ''}</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
         <div class="playrow"><button class="primary" id="pa-go">${I.play} ${checked ? 'Play along' : 'Check run'}</button>${checked ? '' : '<button class="ghost small" id="pa-skip" title="Go straight to the timed play-along">skip</button>'}
           <span class="muted small">target ${npbOf(it) === 3 ? "♩." : "♩"}</span><input type="number" id="pa-tgt" value="${tgt}" min="30" max="240" style="width:72px" aria-label="Target tempo">
-          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${['', 'One note', 'Two notes', 'Three notes'][npbOf(it)]} to a beat at the target is full speed.` : 'First, an untimed Check run: each note moves on once you’ve held it within 8¢. Replay an earlier note to go back to it.'}</span>
+          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${['', 'One note', 'Two notes', 'Three notes'][npbOf(it)]} to a beat at the target is full speed.` : 'First, an untimed Check run: land each note within 12¢ and hold it to move on. Sliding into tune doesn’t count: if a landing is off, play the interval again. Replay an earlier note to go back to it.'}</span>
           <span class="small" id="pa-best">${bestHtml(best)}</span></div>
         ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
     drawScore($('#sc-score', el), D, draw);
@@ -1830,18 +1941,21 @@ function mountScalesStep(el, ctx, st) {
   const tuning = () => { const L = ctx.lanes(); return { info: laneInfo(L.tonic, L.mode), J: tuneTable() }; };
 
   /* Untimed runs: the Check run (whole scale), Step through (a phrase, looped) and the Landing drill (two notes).
-     The highlighted note moves on once you've held it within 8¢ for a third of a second. What's recorded is where you
-     first landed (about 0.1–0.3 s after arriving) and how long it took to settle. Replaying one of the last few
+     The highlighted note moves on once you've landed it within 12¢ (70–170 ms after arriving) and held it there
+     for a third of a second. Rolling into tune after landing off doesn't count: the point is a memory of the interval,
+     so a landing that's off asks you to play the interval again (leave the note, or go back a note, and land it
+     afresh). What's recorded is where you first landed and how long it took to land it. Replaying one of the last few
      notes moves the highlight back to it, so a hand position set wrong a note or two earlier can be reset. */
   async function startStep(cfg) {
     autoResume();
     if (!A.Mic.running && !(await startMic())) { toast('This needs the microphone'); return; }
     stopRun();
     const els = noteEls(), { info, J } = tuning(), col = colors();
-    const idx = cfg.idxs, N = idx.length, gate = q => cfg.kind === 'drill' && q === 0 ? 25 : 8;
+    const idx = cfg.idxs, N = idx.length, gate = q => cfg.kind === 'drill' && q === 0 ? 25 : 12;
     const tg = q => targetOf(D.notes[idx[q]].midi, info, J);
     const fresh = () => idx.map(() => ({ land: null, settle: null, passed: false }));
-    let marks = fresh(), p = 0, arr = null, streak = 0, rounds = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null;
+    // firstLand: the first landing on each note this run, kept even if you go back and land it again (it's what's recorded)
+    let tries = [], firstLand = [], marks = fresh(), p = 0, arr = null, streak = 0, rounds = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null;
     run = { els, raf: 0 };
     el.classList.add('running'); traceHush = false; paGuide = null;   // these are for listening and adjusting: the trace stays fully on
     els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
@@ -1862,7 +1976,7 @@ function mountScalesStep(el, ctx, st) {
       // end of the notes
       if (cfg.kind === 'check') { finishCheck(); return; }
       rounds++;
-      const clean = cfg.kind === 'drill' ? marks[1].land != null && Math.abs(marks[1].land) <= 8 : marks.every(m => m.land != null && Math.abs(m.land) <= 8);
+      const clean = cfg.kind === 'drill' ? marks[1].land != null && Math.abs(marks[1].land) <= 12 : marks.every(m => m.land != null && Math.abs(m.land) <= 12);
       streak = clean ? streak + 1 : 0;
       if (streak >= 3) { stopRun(true); setGo(false); res.innerHTML = `${label} done: three clean in a row ✓`; toast(`${label}: three clean in a row`); return; }
       say(`${clean ? 'Clean' : 'Not quite'} · ${streak} clean in a row (3 to finish)`);
@@ -1870,34 +1984,39 @@ function mountScalesStep(el, ctx, st) {
     };
     const finishCheck = () => {
       const devs = D.notes.map(() => null), settle = D.notes.map(() => null);
-      marks.forEach((m, q) => { devs[idx[q]] = m.land; settle[idx[q]] = m.settle; });
+      marks.forEach((m, q) => { devs[idx[q]] = firstLand[q] != null ? firstLand[q] : m.land; settle[idx[q]] = m.settle; });
       recordScaleRun(D.skey, 'check', devs, settle);
       state.day.checked[D.skey] = true;
-      const heard = marks.filter(m => m.land != null), first = heard.filter(m => Math.abs(m.land) <= 8).length;
+      const fl = marks.map((m, q) => firstLand[q] != null ? firstLand[q] : m.land), heard = fl.filter(v => v != null), first = heard.filter(v => Math.abs(v) <= 12).length;
       let slow = -1; marks.forEach((m, q) => { if (m.settle != null && (slow < 0 || m.settle > marks[slow].settle)) slow = q; });
-      const html = `Check run done: landed within 8¢ straight away on <b>${first} of ${N}</b> notes${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
+      const html = `Check run done: landed within 12¢ first time on <b>${first} of ${N}</b> notes${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
       P.last = { key: D.skey, text: html }; save();
       stopRun(true); setGo(false, 'Play along'); res.innerHTML = html; refreshSpots();
     };
     const loop = () => {
       if (!run) return;
       run.raf = requestAnimationFrame(loop);
-      if (wait) { if (performance.now() < wait) return; wait = 0; marks = fresh(); clearFrom(0); p = 0; setCur(); }
+      if (wait) { if (performance.now() < wait) return; wait = 0; marks = fresh(); firstLand = []; clearFrom(0); p = 0; setCur(); }
       const now = A.getCtx().currentTime, T = tg(p);
       const recent = live.filter(d => d.t > now - 0.33 && d.midi != null);
       // the latest pitch heard in the last 0.1 s (single frames without a pitch are common and don't mean silence)
       let lastR = null; for (let k = live.length - 1; k >= 0 && live[k].t > now - 0.1; k--) if (live[k].midi != null) { lastR = live[k]; break; }
       // arriving: the first reading within 50¢ of the note
       if (!arr && lastR && lastR.midi != null && Math.abs(lastR.midi - T) < 0.5) arr = { t: lastR.t, land: null };
-      if (arr && arr.land == null && now > arr.t + 0.32) {
-        const w = live.filter(d => d.t >= arr.t + 0.08 && d.t <= arr.t + 0.3 && d.midi != null && Math.abs(d.midi - T) < 0.5).map(d => (d.midi - T) * 100).sort((a, b) => a - b);
-        if (w.length >= 3) { arr.land = w[w.length >> 1]; if (marks[p].land == null) marks[p].land = arr.land; } else arr = null;   // a blip, not a landing
+      // the landing: the first moments after the finger is down (70–170 ms after arriving), before any rolling
+      if (arr && arr.land == null && now > arr.t + 0.19) {
+        const w = live.filter(d => d.t >= arr.t + 0.07 && d.t <= arr.t + 0.17 && d.midi != null && Math.abs(d.midi - T) < 0.5).map(d => (d.midi - T) * 100).sort((a, b) => a - b);
+        if (w.length >= 3) { arr.land = w[w.length >> 1]; if (marks[p].land == null) { marks[p].land = arr.land; marks[p].t0 = arr.t; } if (firstLand[p] == null) firstLand[p] = arr.land; tries[p] = (tries[p] || 0) + 1; } else arr = null;   // a blip, not a landing
       }
-      // moving on: the last third of a second held in tune
-      if (arr && arr.land != null && recent.length >= 8) {
+      // left the note (nothing near it for 0.15 s: a new bow, a lifted finger, the note before): the next arrival is
+      // a fresh landing
+      if (arr && arr.land != null && !live.some(d => d.t > now - 0.15 && d.midi != null && Math.abs(d.midi - T) < 0.5)) arr = null;
+      // moving on: landed in tune, then the last third of a second held in tune
+      const landedOff = arr && arr.land != null && Math.abs(arr.land) > gate(p);
+      if (arr && arr.land != null && !landedOff && recent.length >= 8) {
         const c = recent.map(d => (d.midi - T) * 100), inside = c.filter(v => Math.abs(v) <= gate(p)).length / c.length, med = c.slice().sort((a, b) => a - b)[c.length >> 1];
         if (inside >= 0.8 && Math.abs(med) <= gate(p)) {
-          marks[p].settle = now - arr.t; marks[p].passed = true;
+          marks[p].settle = now - (marks[p].t0 != null ? marks[p].t0 : arr.t); marks[p].passed = true;
           const e = els[idx[p]];
           if (e) { e.classList.remove('pa-cur'); e.style.color = devShade(marks[p].land, col); e.classList.remove('pa-pass'); void e.getBBox(); e.classList.add('pa-pass'); }
           prevT = T; departed = false;
@@ -1917,8 +2036,11 @@ function mountScalesStep(el, ctx, st) {
       }
       // status, with help if a note won't settle
       const since = arr ? now - arr.t : 0;
-      let html = `${label} · note ${p + 1} of ${N} · hold it in tune to move on${cfg.kind !== 'check' ? ` · ${streak} clean in a row` : ''}`;
-      if (arr && since > 4) {
+      let html = `${label} · note ${p + 1} of ${N} · land it in tune and hold to move on${cfg.kind !== 'check' ? ` · ${streak} clean in a row` : ''}`;
+      if (landedOff) {
+        const pv = p > 0 ? noteName(D.notes[idx[p - 1]]) : null, nm = noteName(D.notes[idx[p]]);
+        html = `${label} · note ${p + 1} of ${N} · landed ${Math.round(Math.abs(arr.land))}¢ ${arr.land > 0 ? 'sharp' : 'flat'}. Don’t slide: ${pv ? `play ${pv} → ${nm} again` : `lift and place ${nm} again`}, hearing ${nm} before you move.`;
+      } else if (arr && since > 4) {
         const cur = recent.length ? (recent.map(d => d.midi).sort((a, b) => a - b)[recent.length >> 1] - T) * 100 : 0;
         let j = p - 1; while (j >= 0 && marks[j].land != null && Math.sign(marks[j].land) === Math.sign(cur) && Math.abs(marks[j].land) >= 4) j--;
         const back = Math.max(0, j);
@@ -1996,17 +2118,20 @@ function mountScalesStep(el, ctx, st) {
         paGuide.done = true; paGuide.data = frames; paGuide.end = Math.max(...paGuide.notes.map(n => n.t1));
       }
       const cnt = k => run.marks.filter(x => x.k === k).length;
+      // rolled notes: a small arrow under each, the way the pitch slid
+      const rolled = r2.notes.map((x, k) => x.roll ? k : -1).filter(k => k >= 0);
+      rolled.forEach(k => markRoll(run.els[k], r2.notes[k].roll));
       let html;
       if (r2.heard < N * 0.75) html = `Stopped after ${r2.heard} of ${N} notes. Play the whole scale to get a grade (or play a little louder if notes were missed).`;
       else {
-        recordScaleRun(D.skey, 'run', r2.notes.map(x => x.dev == null ? null : Math.abs(x.dev) > 50 && Math.abs(x.dev) < 1100 ? 99 * Math.sign(x.dev) : x.dev), null, r2.notes.map(x => x.gap));
+        recordScaleRun(D.skey, 'run', r2.notes.map(x => x.dev == null ? null : Math.abs(x.dev) > 50 && Math.abs(x.dev) < 1100 ? 99 * Math.sign(x.dev) : x.dev), null, r2.notes.map(x => x.gap), r2.notes.map(x => x.roll || 0));
         const best = (state.day.best = state.day.best || {})[D.skey];
         const isBest = !best || r2.score > best.score || (r2.score === best.score && r2.bpm > best.bpm);
         if (isBest) state.day.best[D.skey] = { score: r2.score, grade: r2.grade, bpm: r2.bpm };
         const f = v => v == null ? '–' : v + '%';
         html = `<b class="gr ${r2.grade[0].toLowerCase()}">${r2.grade}</b> ${r2.score}%${r2.bpm ? ` · ♩ ${r2.bpm} <span class="muted">(target ${tgtBpm})</span>` : ''}${isBest && best ? ' · <b>new best today!</b>' : ''}
           <br><span class="muted">Pitch ${f(r2.pitch)} · Tone ${f(r2.tone)} · Evenness ${f(r2.timing)}${r2.held ? ` · held back by ${r2.held}` : ''}</span>
-          <br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out${r2.hold ? ` · held up going into ${noteName(D.notes[r2.hold.k])} (${r2.hold.ratio.toFixed(1)}× a note)` : ''}`;
+          <br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out${rolled.length ? ` · ${rolled.length} rolled (${rolled.slice(0, 3).map(k => noteName(D.notes[k])).join(', ')}${rolled.length > 3 ? '…' : ''}): land them, don’t slide` : ''}${r2.hold ? ` · held up going into ${noteName(D.notes[r2.hold.k])} (${r2.hold.ratio.toFixed(1)}× a note)` : ''}`;
         if (isBest) { const bb = $('#pa-best', el); if (bb) bb.innerHTML = bestHtml(state.day.best[D.skey]); }
         markPill(sc_i(), state.day.best[D.skey]);
       }
@@ -2381,7 +2506,7 @@ function vSettings(c) {
 /* ================= boot ================= */
 ensureDay(); checkAway();
 if (state.day && !state.day.plan) { if (planFor() === 'sat') setPlan('sat'); else state.day.plan = 'main'; }
-if (state.day && !state.day.svPat) { state.day.svPat = SV_ORDER[state.sv.next]; state.day.coreAB = state.coreNext || 'A'; }
+if (state.day && !state.day.svPat) schedPlan();
 if (state.day && !state.day.alt) {
   const cur = curStep() && curStep().id;
   state.day.alt = {}; state.altLast = state.altLast || {};
