@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e1216">
+<meta name="description" content="A guided violin practice app: a daily routine with a tuner, drone, metronome, intonation trace, scales, finger drills and sight-reading. Works offline; everything stays on your device.">
 <title>Practice Room</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -175,9 +176,22 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 textarea{width:100%;min-height:110px;border-radius:12px;border:1px solid var(--line);background:var(--surf);padding:10px;font:13px/1.4 ui-monospace,monospace;user-select:text}
 .editlist{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .editlist li{display:grid;grid-template-columns:minmax(0,1fr) 84px 190px auto;gap:8px;align-items:center;background:var(--surf);padding:10px;border-radius:14px}
-.pieces{display:grid;gap:10px}
-.piece{background:var(--surf2);border-radius:14px;padding:12px 14px}
-.piece b{font-size:18px}
+.notes{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}
+.notes li{display:flex;align-items:center;gap:4px;background:var(--surf2);border-radius:14px;padding:2px 4px 2px 0}
+.notes li.editing{display:grid;gap:8px;padding:10px}
+.notes .tx{flex:1;background:none;border-radius:14px;padding:12px 14px;text-align:left;font-size:18px;font-weight:400;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+.notes .icon{color:var(--mute);flex:none}
+.note-new{display:grid;gap:8px}
+textarea.note-in{min-height:0;font-family:inherit;font-size:18px;line-height:1.4;padding:12px 14px;resize:none}
+.days{display:flex;gap:4px;flex-wrap:wrap}
+.days button{width:44px;padding:0;font-size:14px;color:var(--mute)}
+.days button.on{color:var(--acc-ink)}
+.levels{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
+.levels button{border-radius:14px;padding:12px 14px;text-align:left;display:grid;gap:2px;align-content:start}
+.levels button b{font-size:17px}.levels button span{font-size:13.5px;font-weight:400;opacity:.8}
+.pp-steps{list-style:none;margin:16px 0;padding:0;display:grid;gap:0}
+.pp-steps li{display:flex;justify-content:space-between;gap:12px;padding:8px 2px;border-bottom:1px solid var(--line)}
+.top[hidden]{display:none}
 input.plain{border:0;background:transparent;padding:0;min-height:30px;width:100%}
 /* wide landscape: main area + a column of tools, everything on one screen */
 .content.staged{overflow:hidden}
@@ -256,6 +270,7 @@ input.plain{border:0;background:transparent;padding:0;min-height:30px;width:100%
 <script src="audio.js"></script>
 <script src="sight.js"></script>
 <script src="fingers.js"></script>
+<script src="routines.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

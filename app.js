@@ -89,8 +89,16 @@ const TUNINGS = { just: ['Just', 'Just intonation: for playing against a drone']
 const tuneTable = () => ({ just: JUST, pyth: PYTH })[state.settings.traceTuning] || null;
 const MODES = { major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10, 9, 11], chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] };
 
-function load(k) { try { return JSON.parse(localStorage.getItem(k)) || null; } catch (e) { return null; } }
-const state = load(KEY) || migrate(load(OLD_KEY));
+// if the saved data can't be read it's set aside (not overwritten), so it can still be rescued
+let loadTrouble = false;
+function load(k) {
+  let raw = null;
+  try { raw = localStorage.getItem(k); return JSON.parse(raw) || null; }
+  catch (e) { loadTrouble = true; try { if (raw) localStorage.setItem(k + '.damaged', raw); } catch (e2) {} return null; }
+}
+const saved = load(KEY), older = saved ? null : load(OLD_KEY);
+const FRESH = !saved && !older;   // nobody has used the app on this device yet
+const state = saved || migrate(older);
 function migrate(o) {
   const s = {};
   if (!o) return s;
@@ -105,7 +113,15 @@ function migrate(o) {
 state.settings = Object.assign({ aRef: 440, dayStart: 4, keyOfWeek: 'D', timbre: 'cello', droneVol: 0.6, droneMode: 'root5', droneHigh: false, traceTuning: 'just', aec: false, theme: 'dark', autoFull: true }, state.settings);
 state.metro = Object.assign({ beats: 4, sub: 1, accent: true, sound: true }, state.metro || {});
 state.play = Object.assign({ tempo: {}, target: {}, guide: false, last: null }, state.play || {});
-state.metro.ramp = Object.assign({ on: false, to: 160, step: 2, every: 4 }, state.metro.ramp && state.metro.ramp.step === 2 ? state.metro.ramp : {});
+state.metro.ramp = Object.assign({ on: false, to: 160, step: 2, every: 4 }, state.metro.ramp);
+/* Sessions: named routines, each a list of steps, some picked automatically on certain weekdays ('days', by
+   Date.getDay()). state.day.plan is the id of the one in use today and state.steps is its steps.
+   Everything in this block brings data saved by earlier versions up to that shape. */
+if (FRESH) {
+  state.sessions = [{ id: 'main', name: 'My routine', days: [], steps: Presets.build('mid', 45).map(s => ({ id: uid(), ...s })) }];
+  state.mainSession = 'main'; state.needSetup = true;
+}
+if (!state.sessions) {
 if (!state.steps) state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s }));
 state.steps.forEach(s => { if (!KINDS[s.kind]) s.kind = 'plain'; });
 if (!state.sightV) { state.steps.forEach(s => { if (s.kind === 'basic' && /sight/i.test(s.name)) s.kind = 'sight'; }); state.sightV = 1; }
@@ -145,7 +161,6 @@ if (!state.fwV) {
   if (vi >= 0 && !state.routine.some(x => x.kind === 'fingers')) { const v = state.routine[vi]; v.alt = 'vib'; state.routine.splice(vi + 1, 0, { id: uid(), name: 'Finger work', min: v.min, kind: 'fingers', note: '', alt: 'vib' }); }
   state.fwV = 1;
 }
-state.fw = Object.assign({ next: 1, maxClean: null, opts: {}, log: [] }, state.fw);
 // The scales hour reshaped: core scales 25 min (an A/B split of the list), the main piece moved up, scale variations
 // (20 min, a four-day rotation), sight-reading 10, études, then older pieces to finish.
 if (!state.svV) {
@@ -163,6 +178,25 @@ if (!state.svV) {
   }
   state.svV = 1;
 }
+state.sessions = [{ id: 'main', name: 'Full routine', days: [], steps: state.routine }];
+if (state.satSteps && state.satSteps.length) state.sessions.push({ id: 'sat', name: 'Saturday', days: state.satOn === false ? [] : [6], steps: state.satSteps });
+state.mainSession = 'main';
+delete state.routine; delete state.satSteps; delete state.satOn;
+}
+state.sessions.forEach(x => { x.days = x.days || []; x.steps.forEach(s => { if (!KINDS[s.kind]) s.kind = 'plain'; }); });
+// piece lists became notes, kept per step: a step's old pieces become its first notes
+if (!state.pieceNotes) {
+  state.pieceNotes = {};
+  const ps = state.pieces || [], mi = clamp((state.ui && state.ui.onePiece) || 0, 0, Math.max(0, ps.length - 1));
+  const text = p => p.name + (p.focus ? ': ' + p.focus : '');
+  state.sessions.forEach(x => x.steps.forEach(s => {
+    if (s.kind !== 'pieces' || state.pieceNotes[s.id]) return;
+    const list = s.otherPieces ? ps.filter((_, i) => i !== mi) : s.onePiece ? ps.slice(mi, mi + 1) : ps;
+    state.pieceNotes[s.id] = list.map(p => ({ id: uid(), text: text(p) }));
+  }));
+  delete state.pieces;
+}
+state.fw = Object.assign({ next: 1, maxClean: null, opts: {}, log: [] }, state.fw);
 state.sv = Object.assign({ next: 0 }, state.sv);
 const SV_ORDER = ['3rds', '4ths', '3note', '6ths'];
 /* Daily variety. Vibrato/finger work alternate strictly; the core scales' Day A/B and the scale variation are picked
@@ -195,19 +229,31 @@ function schedPick(sc, v) {
 function schedState() { return (state.sched = Object.assign({ round: {}, last: {}, streak: {}, hist: [] }, state.sched)); }
 function schedPlan() {
   const d = state.day, sc = schedState();
-  const vib = state.routine.find(x => x.alt === 'vib' && d.alt && d.alt.vib === x.id), v = vib ? vib.kind : 'vibrato';
+  const vib = sess().steps.find(x => x.alt === 'vib' && d.alt && d.alt.vib === x.id), v = vib ? vib.kind : 'vibrato';
   const pk = schedPick(sc, v);
   d.svPat = pk.sv; d.coreAB = pk.ab; d.svSc = null; d.coreReview = null; if (pk.fw != null && !d.fwDrill) d.fwDrill = pk.fw;
 }
 function schedCommit(prev, did) {
-  const sc = schedState(), vib = state.routine.find(x => x.alt === 'vib' && prev.alt && prev.alt.vib === x.id), v = vib ? vib.kind : null;
+  const steps = (sessById(prev.plan) || mainSess()).steps, sc = schedState(), vib = steps.find(x => x.alt === 'vib' && prev.alt && prev.alt.vib === x.id), v = vib ? vib.kind : null;
   const put = (c, x) => { if (x == null) return; (sc.round[c] = sc.round[c] || []).push(x); sc.streak[c] = sc.last[c] === x ? (sc.streak[c] || 1) + 1 : 1; sc.last[c] = x; };
-  const ab = prev.coreAB && did('scales') ? prev.coreAB : null, sv = prev.svPat && did('scalevar') ? prev.svPat : null, fw = v === 'fingers' && prev.fwDrill && did('fingers') ? prev.fwDrill : null;
+  const split = steps.some(x => x.kind === 'scales' && x.split);
+  const ab = prev.coreAB && split && did('scales') ? prev.coreAB : null, sv = prev.svPat && did('scalevar') ? prev.svPat : null, fw = v === 'fingers' && prev.fwDrill && did('fingers') ? prev.fwDrill : null;
   put('ab', ab); put('sv', sv); put('fw', fw);
   if (ab || sv || fw) { sc.hist.push({ v, ab, sv, fw }); sc.hist = sc.hist.slice(-40); }
 }
 const CORE_AB = { A: ['major', 'melodic', 'arpMajor', 'arpDom7'], B: ['harmonic', 'arpMinor', 'arpDim7'] };
-const usesSat = () => !!(state.day && state.day.plan === 'sat' && state.satSteps && state.satSteps.length);
+const sessById = id => state.sessions.find(x => x.id === id);
+const mainSess = () => sessById(state.mainSession) || state.sessions[0];
+const sess = () => (state.day && sessById(state.day.plan)) || mainSess();
+// steps for another session, sharing ids with the main one's steps of the same kind: a section's progress today, its
+// tools, tempos and notes then follow it when you switch session
+function adoptIds(steps) {
+  const pool = mainSess().steps.slice();
+  return steps.map(s => {
+    let i = pool.findIndex(x => x.kind === s.kind && x.name === s.name); if (i < 0) i = pool.findIndex(x => x.kind === s.kind);
+    return { ...s, id: i >= 0 ? pool.splice(i, 1)[0].id : uid() };
+  });
+}
 // which member of an alternating group is in today's routine
 function altPick(base, g) {
   const ms = base.filter(x => x.alt === g); if (ms.length < 2) return ms[0] && ms[0].id;
@@ -215,21 +261,22 @@ function altPick(base, g) {
   return ms.some(x => x.id === want) ? want : ms[0].id;
 }
 const altGroups = base => [...new Set(base.filter(x => x.alt).map(x => x.alt))].filter(g => base.filter(x => x.alt === g).length > 1);
-// a new day takes the next member of each group after the one used last time
+// a new day (or a session not used yet today) takes the next member of each group after the one last practised
 function pickAlts() {
-  const d = state.day; d.alt = d.alt || {}; state.altLast = state.altLast || {};
-  for (const g of altGroups(state.routine)) {
-    const ms = state.routine.filter(x => x.alt === g), last = ms.findIndex(x => x.id === state.altLast[g]);
-    // the first time, the newcomer (finger work) goes first
-    d.alt[g] = last < 0 ? (ms.find(x => x.kind === 'fingers') || ms[0]).id : ms[(last + 1) % ms.length].id; state.altLast[g] = d.alt[g];
+  const d = state.day, steps = sess().steps; d.alt = d.alt || {}; state.altLast = state.altLast || {};
+  for (const g of altGroups(steps)) {
+    const ms = steps.filter(x => x.alt === g); if (ms.some(x => x.id === d.alt[g])) continue;
+    const last = ms.findIndex(x => x.id === state.altLast[g]);
+    // the first time, finger work goes first
+    d.alt[g] = last < 0 ? (ms.find(x => x.kind === 'fingers') || ms[0]).id : ms[(last + 1) % ms.length].id;
   }
 }
 // swap today's member of a group, keeping your place
 function swapAlt(g) {
-  const d = state.day, cur = curStep(), was = d.running, ms = state.routine.filter(x => x.alt === g);
+  const d = state.day, cur = curStep(), was = d.running, base = sess().steps, ms = base.filter(x => x.alt === g);
   pauseTimer();
-  const i = ms.findIndex(x => x.id === altPick(state.routine, g)), nx = ms[(i + 1) % ms.length];
-  d.alt = d.alt || {}; d.alt[g] = nx.id; state.altLast = state.altLast || {}; state.altLast[g] = nx.id;
+  const i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length];
+  d.alt = d.alt || {}; d.alt[g] = nx.id;
   let j = cur ? state.steps.findIndex(x => x.id === cur.id) : -1;
   if (j < 0 && cur && cur.alt === g) j = state.steps.findIndex(x => x.id === nx.id);
   d.idx = j >= 0 ? j : Math.max(0, state.steps.findIndex(x => !prog(x.id).done));
@@ -238,8 +285,7 @@ function swapAlt(g) {
 }
 Object.defineProperty(state, 'steps', {
   enumerable: false, configurable: true,
-  get() { const base = usesSat() ? state.satSteps : state.routine; return base.some(x => x.alt) ? base.filter(x => !x.alt || altPick(base, x.alt) === x.id) : base; },
-  set(v) { if (usesSat()) state.satSteps = v; else state.routine = v; }
+  get() { const base = sess().steps; return base.some(x => x.alt) ? base.filter(x => !x.alt || altPick(base, x.alt) === x.id) : base; }
 });
 state.sight = Object.assign({ grade: 3, played: {} }, state.sight);
 state.sight.idx = Object.assign({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }, state.sight.idx);
@@ -256,14 +302,16 @@ if (!state.scaleListV) {   // switch to exam-style 7ths (dominant and diminished
   for (const x of state.scaleList) { if (x.type === 'arpDom7' || x.type === 'arpDim7') x.on = true; if (x.type === 'arpMaj7' || x.type === 'arpMin7') x.on = false; }
   state.scaleListV = 2;
 }
-state.pieces = state.pieces || [
-  { name: 'Vivaldi A minor (RV 356), 1st mvt', focus: 'Crisp Baroque articulation; clean fast shifts to 3rd position.' },
-  { name: 'Vivaldi A minor (RV 356), 2nd mvt Largo', focus: 'Bar 2 shift into 5th; trills after the demisemiquavers; mf/p contrast beyond volume.' }
-];
 state.ui = Object.assign({ dockOpen: true, browse: { tonic: 'D', type: 'major', oct: 2 }, traceKey: { tonic: 'D', mode: 'major' } }, state.ui);
 let saveT = 0;
 function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 150); }
-function saveNow() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+let saveWarned = false;
+let saveNow = () => {
+  clearTimeout(saveT);
+  try { localStorage.setItem(KEY, JSON.stringify(state)); saveWarned = false; }
+  catch (e) { if (!saveWarned) { saveWarned = true; toast('Couldn’t save on this device: its storage is full or blocked.'); } }
+};
+window.addEventListener('pagehide', () => saveNow());
 A.setARef(state.settings.aRef);
 A.Mic.aec = state.settings.aec;
 function applyTheme() { document.documentElement.dataset.theme = state.settings.theme; }
@@ -275,11 +323,11 @@ function dayKey(t = Date.now()) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 const weekday = () => new Date(Date.now() - state.settings.dayStart * 3600e3).getDay();
-const planFor = () => weekday() === 6 && state.satOn && state.satSteps && state.satSteps.length ? 'sat' : 'main';
-// switch today's routine, keeping the section you're on (or the first one not yet done)
+const planFor = () => { const w = weekday(), x = state.sessions.find(q => q.days.includes(w) && q.steps.length); return (x || mainSess()).id; };
+// switch today's session, keeping the section you're on (or the first one not yet done)
 function setPlan(p) {
   const d = state.day, cur = curStep(), was = d.running;
-  pauseTimer(); d.plan = p;
+  pauseTimer(); d.plan = p; pickAlts();
   const i = cur ? state.steps.findIndex(x => x.id === cur.id) : -1;
   d.idx = i >= 0 ? i : Math.max(0, state.steps.findIndex(x => !prog(x.id).done));
   d.finished = d.tuned && state.steps.every(x => prog(x.id).done);
@@ -292,10 +340,14 @@ function ensureDay() {
   if (state.day) {
     pauseTimer(state.day.lastSeen);
     const rec = state.steps.map(s => ({ name: s.name, min: s.min, el: Math.round((state.day.prog[s.id] || {}).el || 0), done: !!(state.day.prog[s.id] || {}).done }));
-    if (rec.some(r => r.el > 0 || r.done)) { state.history.unshift({ date: state.day.date, steps: rec }); state.history = state.history.slice(0, 120); }
+    if (rec.some(r => r.el > 0 || r.done)) { state.history.unshift({ date: state.day.date, session: sess().name, steps: rec }); state.history = state.history.slice(0, 120); }
   }
-  const prev = state.day, did = kind => { if (!prev || !prev.prog) return false; const s = state.routine.find(x => x.kind === kind); return !!(s && prev.prog[s.id] && prev.prog[s.id].el > 60); };
-  if (prev && prev.plan !== 'sat') schedCommit(prev, did);
+  const prev = state.day, prevSteps = prev ? sess().steps : [], did = kind => { if (!prev || !prev.prog) return false; return prevSteps.some(s => s.kind === kind && prev.prog[s.id] && prev.prog[s.id].el > 60); };
+  if (prev) {
+    schedCommit(prev, did);
+    // an alternating section only gives up its turn once it has been practised
+    for (const g of altGroups(prevSteps)) { const id = (prev.alt || {})[g]; if (id && prev.prog[id] && prev.prog[id].el > 60) (state.altLast = state.altLast || {})[g] = id; }
+  }
   state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
   pickAlts();
   schedPlan();
@@ -325,7 +377,7 @@ function autoResume() {
   if (route !== 'practice' || !d || d.running || d.finished || !d.tuned || !state.steps.length) return;
   startTimer(); tickTop(); toast('Timer resumed');
 }
-function stopStepAudio() { A.Metro.stop(); A.Drone.stop(); droneOwner = null; }
+function stopStepAudio() { A.Metro.stop(); A.Drone.stop(); A.stopNotes(); droneOwner = null; }
 function leaveStep(complete) {
   const d = state.day;
   pauseTimer();
@@ -380,7 +432,7 @@ async function wake(on) {
   } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { quiet.heard = Date.now(); if (ensureDay()) { stopStepAudio(); go('practice'); } checkAway(); if (state.day.running) wake(true); render(); }
+  if (document.visibilityState === 'visible') { quiet.heard = Date.now(); if (micLost) startMic(); if (ensureDay()) { stopStepAudio(); go('practice'); } checkAway(); if (state.day.running) wake(true); render(); }
   else { state.day.lastSeen = Date.now(); saveNow(); }
 });
 setInterval(() => { if (document.visibilityState === 'visible' && state.day) { state.day.lastSeen = Date.now(); save(); } }, 15000);
@@ -395,10 +447,10 @@ function toast(msg, act) {
 }
 // put time back on the current section (after an automatic pause that shouldn't have counted against you)
 function countBack(secs) { const st = curStep(); if (!st || secs <= 0) return; prog(st.id).el += secs; save(); tickTop(); toast(`Added ${fmt(secs)} to ${st.name}`); }
-const ROUTES = ['practice', 'tuner', 'drone', 'metro', 'trace', 'scales', 'settings', 'edit'];
-const TOOL_TITLES = { tuner: 'Tuner', drone: 'Drone', metro: 'Metronome', trace: 'Intonation trace', scales: 'Scales', settings: 'Settings', edit: 'Edit routine' };
+const ROUTES = ['practice', 'tuner', 'drone', 'metro', 'trace', 'scales', 'settings', 'edit', 'sessions'];
+const TOOL_TITLES = { tuner: 'Tuner', drone: 'Drone', metro: 'Metronome', trace: 'Intonation trace', scales: 'Scales', settings: 'Settings', edit: 'Edit session', sessions: 'Sessions' };
 let route = 'practice';
-function go(r) { if (!ROUTES.includes(r)) r = 'practice'; if (location.hash !== '#' + r) history.replaceState(null, '', '#' + r); route = r; closeMenu(); render(); }
+function go(r) { if (!ROUTES.includes(r)) r = 'practice'; if (location.hash !== '#' + r) history.replaceState(null, '', '#' + r); route = r; A.stopNotes(); closeMenu(); render(); }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 let cleanup = [];
 function render() {
@@ -406,13 +458,15 @@ function render() {
   ensureDay();
   const c = $('#content');
   c.innerHTML = ''; c.style.justifyContent = ''; c.classList.remove('staged');
-  renderTop();
   const dock = $('#dock'); dock.hidden = true;
+  $('#top').hidden = !!state.needSetup;
+  if (state.needSetup) { vWelcome(c); return; }
+  renderTop();
   if (route === 'practice') {
     if (!state.day.tuned) vTune(c);
     else if (state.day.finished || !state.steps.length) vFinished(c);
     else vPractice(c);
-  } else ({ tuner: vTunerTool, drone: vDroneTool, metro: vMetroTool, trace: vTraceTool, scales: vScalesTool, settings: vSettings, edit: vEdit })[route](c);
+  } else ({ tuner: vTunerTool, drone: vDroneTool, metro: vMetroTool, trace: vTraceTool, scales: vScalesTool, settings: vSettings, edit: vEdit, sessions: vSessions })[route](c);
 }
 
 /* ================= full screen (hides the browser's toolbar) ================= */
@@ -489,16 +543,22 @@ function openNextSheet() {
 }
 
 /* ================= menu ================= */
+// today's session, as a row of buttons (in the menu and on the tune-up screen)
+const sessPick = id => `<div class="seg-ctl" id="${id}">${state.sessions.map(x => `<button data-v="${x.id}" class="${x === sess() ? 'on' : ''}">${esc(x.name)}</button>`).join('')}</div>`;
+function bindSessPick(id, root, after) {
+  const g = $('#' + id, root); if (!g) return;
+  g.onclick = e => { const b = e.target.closest('button'); if (!b || b.dataset.v === sess().id) return; stopStepAudio(); setPlan(b.dataset.v); go('practice'); if (after) after(); };
+}
 function openMenu() {
   const m = $('#menu'); m.hidden = false;
   const d = state.day;
   m.innerHTML = `<div class="drawer" role="dialog" aria-label="Menu">
-    <div class="row"><b class="grow" style="font-size:18px">Today${usesSat() ? ' <span class="muted small" style="font-weight:400">· Saturday routine</span>' : ''}</b><span class="muted small">${fmt(state.steps.reduce((a, s) => a + elapsed(s), 0))} of ${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>
+    <div class="row"><b class="grow" style="font-size:18px">Today${state.sessions.length > 1 ? ` <span class="muted small" style="font-weight:400">· ${esc(sess().name)}</span>` : ''}</b><span class="muted small">${fmt(state.steps.reduce((a, s) => a + elapsed(s), 0))} of ${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>
     <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><span>${esc(s.name)}</span><button class="t" data-et="${i}" aria-label="Set the time for ${esc(s.name)}">${fmt(elapsed(s))} / ${s.min}m</button></li>`).join('')}</ol>
     <p class="muted small" style="margin:2px 10px 0">Tap a time to set it yourself, e.g. for practice done in another app.</p>
-    <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit routine</button>
-      ${altGroups(usesSat() ? state.satSteps : state.routine).map(g => { const base = usesSat() ? state.satSteps : state.routine, ms = base.filter(x => x.alt === g), i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length]; return `<button class="ghost small" data-swap="${g}">${esc(nx.name)} instead today</button>`; }).join('')}
-      ${state.satSteps && state.satSteps.length ? `<button class="ghost small" id="mn-plan">${usesSat() ? 'Use the full routine today' : 'Use the Saturday routine today'}</button>` : ''}</div>
+    <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit session</button><button class="ghost" data-r="sessions">Sessions</button>
+      ${altGroups(sess().steps).map(g => { const base = sess().steps, ms = base.filter(x => x.alt === g), i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length]; return `<button class="ghost small" data-swap="${g}">${esc(nx.name)} instead today</button>`; }).join('')}</div>
+    ${state.sessions.length > 1 ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Session today</span>${sessPick('mn-plan')}</div>` : ''}
     ${state.steps.some(x => x.kind === 'scalevar') ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Scale variation today</span><div class="seg-ctl" id="mn-sv">${SV_ORDER.map(p => `<button data-v="${p}" class="${state.day.svPat === p ? 'on' : ''}">${S.VARIATIONS[p].label.replace('Broken ', '')}</button>`).join('')}</div></div>` : ''}
     ${state.steps.some(x => x.kind === 'scales' && x.split) ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Core scales today</span><div class="seg-ctl" id="mn-ab">${['A', 'B'].map(v => `<button data-v="${v}" class="${(state.day.coreAB || 'A') === v ? 'on' : ''}">Day ${v}</button>`).join('')}</div></div>` : ''}
     <h4>Tools</h4>
@@ -511,7 +571,7 @@ function openMenu() {
   const svB = $('#mn-sv', m); if (svB) svB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.svPat = b.dataset.v; state.day.svSc = null; save(); if (curStep() && curStep().kind === 'scalevar') go('practice'); openMenu(); };
   const abB = $('#mn-ab', m); if (abB) abB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.coreAB = b.dataset.v; state.day.scales = { i: 0, done: {} }; state.day.coreReview = null; save(); if (curStep() && curStep().kind === 'scales') go('practice'); openMenu(); };
   $$('[data-swap]', m).forEach(b => b.onclick = () => { stopStepAudio(); swapAlt(b.dataset.swap); toast(`${curStep().name} today`); go('practice'); });
-  const pl = $('#mn-plan', m); if (pl) pl.onclick = () => { stopStepAudio(); setPlan(usesSat() ? 'main' : 'sat'); toast(usesSat() ? 'Saturday routine for today' : 'Full routine for today'); go('practice'); };
+  bindSessPick('mn-plan', m, openMenu);
 }
 // set a section's time by hand: minutes (and optionally seconds), and whether it's done
 function editTime(li, st) {
@@ -543,9 +603,11 @@ function closeMenu() { $('#menu').hidden = true; }
 /* ================= tune-up ================= */
 function vTune(c) {
   c.innerHTML = `<div class="hero"><div><div id="tune"></div>
+    ${state.sessions.length > 1 ? `<div class="row small" style="justify-content:center;margin-top:14px"><span class="muted">Today</span>${sessPick('tu-sess')}<span class="muted">${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>` : ''}
     <div class="row" style="justify-content:center;margin-top:18px"><button class="ghost" id="tu-skip">Skip</button><button class="primary" id="tu-go" style="min-height:56px;padding:0 28px;font-size:18px">Start routine ›</button></div></div></div>`;
   mountTuner($('#tune'));
   const startR = () => { refTone(null); state.day.tuned = true; state.day.idx = 0; startTimer(); save(); go('practice'); };
+  bindSessPick('tu-sess', c);
   $('#tu-go').onclick = startR; $('#tu-skip').onclick = startR;
 }
 
@@ -1138,8 +1200,11 @@ function mountTuner(el) {
 }
 
 /* ================= microphone gate ================= */
+// another app can take the microphone away: pick it up again on return, or offer to
+let micLost = false;
+A.Mic.onLost = () => { micLost = true; if (document.visibilityState === 'visible') toast('The microphone stopped.', { label: 'Start it again', fn: startMic }); };
 async function startMic() {
-  try { await A.Mic.start(); return true; }
+  try { await A.Mic.start(); micLost = false; return true; }
   catch (e) { toast(location.protocol === 'file:' ? 'The microphone needs the app to be opened from its web address.' : 'Microphone access was blocked. Allow it in the browser’s site settings.'); return false; }
 }
 function micGate(slot, onReady) {
@@ -1199,6 +1264,8 @@ function nearest(p, info, just) {
   }
   return best;
 }
+// how close a landing has to be in the untimed runs (12¢, the "in tune" band, unless set wider)
+const TOL = () => state.settings.tol || 12;
 // categories (for counting): in tune up to 12¢, a little off up to 25¢, out beyond
 const devColor = d => { const a = Math.abs(d); return a < 12.5 ? 'good' : a < 25 ? 'warn' : 'bad'; };
 // Colour for a pitch reading: white (the ink colour) when in tune, shading to red when sharp and purple when flat,
@@ -1491,7 +1558,10 @@ function scaleItems() {
   // scale variations: the major and a minor (melodic on days 1 and 3, harmonic on 2 and 4) in today's pattern
   if (st && st.kind === 'scalevar') {
     const pat = state.day.svPat || SV_ORDER[0], minor = pat === '3rds' || pat === '3note' ? 'melodic' : 'harmonic', V = S.VARIATIONS[pat];
-    return ['major', minor].map(t => { const it = itemOf(ref(t), key); return { ...it, pat, short: (t === 'major' ? 'Major ' : t === 'melodic' ? 'Mel. min ' : 'Harm. min ') + V.label.replace('Broken ', '').replace('3-note groups', 'groups of 3'), label: it.label + ', ' + V.label.toLowerCase() }; });
+    const out = ['major', minor].map(t => { const it = itemOf(ref(t), key); return { ...it, pat, short: (t === 'major' ? 'Major ' : t === 'melodic' ? 'Mel. min ' : 'Harm. min ') + V.label.replace('Broken ', '').replace('3-note groups', 'groups of 3'), label: it.label + ', ' + V.label.toLowerCase() }; });
+    const dr = state.day.svDrill;
+    if (dr) { const it = itemOf({ ...ref(dr.type), oct: dr.oct, start: dr.start }, key); out.unshift({ ...it, drill: dr, short: 'Drill: ' + (SHORT[dr.type] || typeLabel(dr.type)).toLowerCase(), label: 'From ' + it.label }); }
+    return out;
   }
   // core scales split over two days: A and B, with one review item from A on B days
   if (st && st.kind === 'scales' && st.split) {
@@ -1512,7 +1582,8 @@ function bowFor(it) {
   if (day[key]) return day[key];
   const B = state.bowBag = state.bowBag || {}, O = state.bowOther = state.bowOther || {};
   if (!B[key] || !B[key].length) {
-    const bag = ['sep', 'sep', 'sep', 'sep', 'oct', 'oct', 'other', 'other'];
+    // newer players stay with separate bows and pairs
+    const lv = state.settings.level, bag = lv === 'start' || lv === 'early' ? ['sep', 'sep', 'sep', 'sep', 'sep', 'sep', 'slur2', 'slur2'] : ['sep', 'sep', 'sep', 'sep', 'oct', 'oct', 'other', 'other'];
     for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [bag[i], bag[j]] = [bag[j], bag[i]]; }
     B[key] = bag;
   }
@@ -1536,6 +1607,8 @@ function slursOf(D, bow) {
   else if (bow === 'two' && D.groups) for (let i = 0; i < D.groups.length; i += 2) out.push([D.groups[i][0], (D.groups[i + 1] || D.groups[i])[1]]);
   return out;
 }
+// what a scale item is ticked off under today
+const ik = x => x.drill ? 'drill' : x.type;
 function currentScaleItem() { const it = scaleItems(); return it[clamp(scDay().i, 0, it.length - 1)] || null; }
 // pat: a scale variation (broken thirds, …) made from the scale's notes; it has its own stats, fingering and runs
 function getScale(tonic, type, oct, start, pat) {
@@ -1558,7 +1631,7 @@ function drawScore(box, D, onEdit) {
       add_classes: true, responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.15 : 1.05,
       wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: w > 760 ? 3 : w < 520 ? 1 : 2 },
       foregroundColor: 'currentColor', selectionColor: '#3d9df3', paddingtop: 6, paddingbottom: 6,
-      clickListener: abcElem => { const sc = abcElem && abcElem.startChar; if (sc == null) return; const i = spans.findIndex(s => sc >= s.start && sc < s.end); if (i >= 0) editFinger(D, i, onEdit); }
+      clickListener: abcElem => { const sc = abcElem && abcElem.startChar; if (sc == null) return; const i = spans.findIndex(s => sc >= s.start && sc < s.end); if (i >= 0 && !D.drill) editFinger(D, i, onEdit); }
     });
   } catch (e) { box.textContent = 'The score could not be drawn.'; }
 }
@@ -1575,28 +1648,6 @@ function bindScaleOptions(root, D, onChange) {
   $$('.seg-ctl[data-k]', root).forEach(g => g.onclick = e => { const b = e.target.closest('button'); if (!b || b.disabled) return; onChange(g.dataset.k, +b.dataset.v); });
   const so = $('#sc-opt', root); if (so) so.onchange = () => { state.fing.prefs[D.skey] = so.value; save(); onChange(); };
   const cl = $('#sc-clear', root); if (cl) cl.onclick = () => { delete state.fing.ov[D.skey]; save(); onChange(); };
-}
-// rough exam-style grade for a play-along, from pitch (70%) and tone (30%), over the notes that were heard.
-// Pitch: each note 100% within 5¢, falling to 0 at 30¢ (a wrong note scores 0).
-// Tone: half clarity (the pitch detector's confidence: 100% at 0.90 and above, 0 at 0.80, so airy, choked or scratchy
-// notes lose marks), half evenness (each note's loudness against the run's median: no loss within 3 dB, 0 at 9 dB,
-// so sagging on shifts and string crossings counts).
-// Each grade needs the pitch score on its own to reach it too (Pass 55%, Merit 70%, Distinction 85%), so good tone
-// can't carry out-of-tune playing; Distinction also needs tone 75%+.
-function gradeRun(marks) {
-  const heard = marks.filter(m => m.dev != null);
-  const mean = a => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
-  const pitch = Math.round(mean(heard.map(m => Math.abs(m.dev) > 50 ? 0 : clamp(1 - (Math.abs(m.dev) - 5) / 25, 0, 1))) * 100);
-  const withDb = heard.filter(m => m.db != null);
-  const dbs = withDb.map(m => m.db).sort((a, b) => a - b), mid = dbs.length ? dbs[dbs.length >> 1] : 0;
-  const tone = withDb.length ? Math.round(mean(withDb.map(m => 0.5 * clamp((m.clar - 0.8) / 0.1, 0, 1) + 0.5 * clamp(1 - (Math.abs(m.db - mid) - 3) / 6, 0, 1))) * 100) : null;
-  const score = tone == null ? pitch : Math.round(0.7 * pitch + 0.3 * tone);
-  const G = ['Fail', 'Pass', 'Merit', 'Distinction'], band = v => v >= 85 ? 3 : v >= 70 ? 2 : v >= 55 ? 1 : 0;
-  // tone can pull the grade down but never lift it above what the pitch earns on its own
-  let g = Math.min(band(score), band(pitch)), held = band(pitch) < band(score) ? 'pitch' : null;
-  if (g === 3 && tone != null && tone < 75) { g = 2; held = 'tone'; }
-  const grade = G[g];
-  return { score, pitch, tone, grade, held };
 }
 /* Scoring a scale run.
    Notes are matched to the written ones by pitch, in order (a dynamic-programming alignment of every pitch reading
@@ -1754,11 +1805,11 @@ function troubleSpots(D) {
   const lean = D.notes.map((_, i) => { const v = vals(i).filter(x => Math.abs(x) < 99); return v.length ? mean(v) : 0; });
   const prob = D.notes.map((_, i) => {
     const v = vals(i); if (v.length < 3) return null;
-    const off = v.filter(x => Math.abs(x) > 12).length, meanAbs = mean(v.map(x => Math.min(60, Math.abs(x))));
+    const off = v.filter(x => Math.abs(x) > TOL()).length, meanAbs = mean(v.map(x => Math.min(60, Math.abs(x))));
     const slow = runs.map(r => r.settle && r.settle[i]).filter(x => x != null && x > 3).length;
     const gs = runs.map(r => r.gap && r.gap[i]).filter(x => x != null), hes = gs.filter(x => x >= 1.6).length;
     const rl = runs.map(r => r.roll && r.roll[i]).filter(Boolean), rolls = rl.length;
-    if ((off >= 3 && (meanAbs > 12 || Math.abs(lean[i]) >= 8)) || slow >= 3 || hes >= 3 || rolls >= 3) return { off, of: v.length, meanAbs, slow, hes, hesOf: gs.length, rolls, rollUp: rl.filter(x => x > 0).length >= rl.length / 2 };
+    if ((off >= 3 && (meanAbs > TOL() || Math.abs(lean[i]) >= 8)) || slow >= 3 || hes >= 3 || rolls >= 3) return { off, of: v.length, meanAbs, slow, hes, hesOf: gs.length, rolls, rollUp: rl.filter(x => x > 0).length >= rl.length / 2 };
     return null;
   });
   const same = (j, k) => Math.sign(lean[j]) === Math.sign(lean[k]) && Math.abs(lean[j]) >= 5 && Math.abs(lean[j] - lean[k]) < 10;
@@ -1800,8 +1851,36 @@ function troubleSpots(D) {
     else if (Math.abs(ln) >= 8) text = `${noteName(D.notes[t.i])} lands ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢), off in ${t.p.off} of the last ${t.p.of} runs.`;
     else text = `${noteName(D.notes[t.i])} is unsteady: off by about ${Math.round(t.p.meanAbs)}¢ in ${t.p.off} of the last ${t.p.of} runs.`;
     const land = Math.max(1, t.s0), dep = land - 1;
-    return { a: m.a, b: m.b, text, dep, land };
+    return { a: m.a, b: m.b, text, dep, land, sev: m.sev };
   });
+}
+/* The day's drill, for the scale variations: the phrase from your regular scales that has been giving the most
+   trouble in the key of the week. The worst trouble spot if there is one; otherwise the least accurate note of the last
+   few runs, if it's off by 8¢ or more on average. The one drilled last time counts for less, so a close second gets
+   its turn. Chosen when the section is first opened (after that day's scales) and kept for the day. */
+function pickDrill() {
+  const key = S.bestSpelling(state.settings.keyOfWeek, false), cands = [];
+  for (const x of state.scaleList) {
+    const it = itemOf(x, key), D = getScale(it.tonic, it.type, it.oct, it.start), rec = (state.scaleStats || {})[D.skey]; if (!rec) continue;
+    const base = { type: it.type, oct: D.oct, start: D.start, skey: D.skey }, n = D.notes.length;
+    for (const sp of troubleSpots(D)) cands.push({ ...base, a: sp.a, b: sp.b, dep: sp.dep, land: sp.land, text: sp.text, sev: 1000 + sp.sev, spot: true });
+    const runs = rec.runs.filter(r => r.dev.length === n).slice(-5); if (runs.length < 2) continue;
+    let w = null;
+    for (let i = 1; i < n; i++) { const v = runs.map(r => r.dev[i]).filter(q => q != null); if (v.length < 2) continue; const m = v.reduce((a, q) => a + Math.min(60, Math.abs(q)), 0) / v.length; if (!w || m > w.m) w = { i, m }; }
+    if (w && w.m >= 8) cands.push({ ...base, a: w.i - 1, b: w.i, dep: w.i - 1, land: w.i, sev: w.m, text: `${noteName(D.notes[w.i])} has been the least accurate note here lately: about ${Math.round(w.m)}¢ out on average.` });
+  }
+  const last = state.sv.lastDrill, sc = c => (c.sev % 1000) * (last === c.skey + '@' + c.land ? 0.6 : 1) + (c.spot ? 1000 : 0);
+  cands.sort((p, q) => sc(q) - sc(p));
+  const c = cands[0]; if (!c) return null;
+  // at least four notes, so there's a run-up and somewhere to go
+  const n = getScale(itemOf(state.scaleList.find(x => x.type === c.type), key).tonic, c.type, c.oct, c.start).notes.length;
+  let { a, b } = c; b = Math.min(n - 1, b + 1); while (b - a < 3 && (a > 0 || b < n - 1)) { if (a > 0) a--; else b++; }
+  return { type: c.type, oct: c.oct, start: c.start, a, b, dep: c.dep, land: c.land, text: c.text, id: c.skey + '@' + c.land, done: {} };
+}
+// the drill as something the scale step can show and run: a slice of the parent scale, with its fingering
+function getDrill(it) {
+  const P = getScale(it.tonic, it.type, it.oct, it.start), { a, b } = it.drill;
+  return { ...P, notes: P.notes.slice(a, b + 1), skey: P.skey + '|drill', ovs: {}, pat: null, groups: null, drill: true, chosen: { ...P.chosen, result: { states: P.chosen.result.states.slice(a, b + 1) } } };
 }
 // draw the trouble spots as soft wavy underlines under their notes (one per line of music they cover)
 function drawSpots(box, D, spots, onPick) {
@@ -1842,7 +1921,7 @@ function markRoll(noteEl, cents) {
 let traceHush = false;   // while a timed run is on (with "listen first"), the trace hides your pitch until it ends
 let stepTarget = null;   // during a Check run or exercise: { tgt, gate } for the note to hold, drawn on the trace
 function mountScalesStep(el, ctx, st) {
-  let opts = false, run = null;
+  let opts = false, run = null, loopT = 0;   // loopT: the pause before a loop starts again a little faster
   const P = state.play;
   state.day.checked = state.day.checked || {};
   const LF = () => state.settings.listenFirst !== false;
@@ -1850,11 +1929,11 @@ function mountScalesStep(el, ctx, st) {
   // tempos and targets are kept per item kind; a variation has its own, starting from the scale's target with the
   // same notes a second (pairs in quavers, 3-note groups in triplets), a little slower for the wide fourths and sixths
   const tk = it => it.pat ? it.type + ':' + it.pat : it.type;
-  const tempoOf = it => P.tempo[tk(it)] || 60;
-  const targetOf2 = it => P.target[tk(it)] || (it.pat ? Math.round((P.target[it.type] || 80) * (it.pat === '3note' ? 2 / 3 : it.pat === '4ths' || it.pat === '6ths' ? 0.85 : 1)) : 80);
+  const base = state.settings.baseTarget || 80;
+  const targetOf2 = it => P.target[tk(it)] || (it.pat ? Math.round((P.target[it.type] || base) * (it.pat === '3note' ? 2 / 3 : it.pat === '4ths' || it.pat === '6ths' ? 0.85 : 1)) : base);
   const npbOf = it => it.pat === '3note' ? 3 : it.pat ? 2 : S.TYPES[it.type].chord ? 1 : 2;   // arpeggios in crotchets, scales in quavers
   const stopRun = (keepMarks, keepLook) => {
-    traceHush = false; stepTarget = null; el.classList.remove('running'); A.Mic.expect = null;
+    clearTimeout(loopT); traceHush = false; stepTarget = null; el.classList.remove('running'); A.Mic.expect = null;
     if (!keepLook && paGuide) paGuide = null;
     if (!run) return;
     cancelAnimationFrame(run.raf);
@@ -1865,25 +1944,27 @@ function mountScalesStep(el, ctx, st) {
   };
   cleanup.push(() => stopRun(true));
   let D = null, it = null;
+  if (st.kind === 'scalevar' && !state.day.svDrill) { state.day.svDrill = pickDrill(); if (state.day.svDrill) { state.sv.lastDrill = state.day.svDrill.id; save(); } }
   const draw = () => {
     stopRun();
     const items = scaleItems(), sc = scDay();
     sc.i = clamp(sc.i, 0, Math.max(0, items.length - 1));
     it = items[sc.i];
     if (!it) { el.innerHTML = '<p class="muted">No scales are selected for today’s list.</p><button id="sc-edit">Choose scales</button>'; $('#sc-edit', el).onclick = drawEdit; return; }
-    const allDone = items.every(x => sc.done[x.type]);
+    const allDone = items.every(x => sc.done[ik(x)]);
     const last = sc.i === items.length - 1;
+    if (it.drill) { D = getDrill(it); drawDrill(items, sc, last, allDone); return; }
     D = getScale(it.tonic, it.type, it.oct, it.start, it.pat);
     if (route === 'practice') D.bow = bowFor(it);
-    const bpm = tempoOf(it), tgt = targetOf2(it), bests = state.day.best || {}, best = bests[D.skey];
+    const tgt = targetOf2(it), bests = state.day.best || {}, best = bests[D.skey];
     const checked = state.day.checked[D.skey];
     el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
-      <div class="scales pills"><ol class="check" style="margin-right:40px">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[x.type] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}" title="${esc(x.label)}"><span class="b">${sc.done[x.type] ? '✓' : ''}</span><span>${x.short ? esc(x.short) : SHORT[x.type] || esc(x.label)}</span>${pillBadge(bests[getScale(x.tonic, x.type, x.oct, x.start).skey])}</li>`).join('')}</ol>
+      <div class="scales pills">${pills(items, sc, bests)}
       <div><div class="score" id="sc-score" style="position:relative"></div>
         <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct${D.bow ? `<span class="muted" style="font-weight:400"> · ${BOW_LABEL[D.bow]}</span>` : ''}</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
         <div class="playrow"><button class="primary" id="pa-go">${I.play} ${checked ? 'Play along' : 'Check run'}</button>${checked ? '' : '<button class="ghost small" id="pa-skip" title="Go straight to the timed play-along">skip</button>'}
           <span class="muted small">target ${npbOf(it) === 3 ? "♩." : "♩"}</span><input type="number" id="pa-tgt" value="${tgt}" min="30" max="240" style="width:72px" aria-label="Target tempo">
-          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${['', 'One note', 'Two notes', 'Three notes'][npbOf(it)]} to a beat at the target is full speed.` : 'First, an untimed Check run: land each note within 12¢ and hold it to move on. Sliding into tune doesn’t count: if a landing is off, play the interval again. Replay an earlier note to go back to it.'}</span>
+          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${['', 'One note', 'Two notes', 'Three notes'][npbOf(it)]} to a beat at the target is full speed.` : 'First, an untimed Check run: land each note within ' + TOL() + '¢ and hold it to move on. Sliding into tune doesn’t count: if a landing is off, play the interval again. Replay an earlier note to go back to it.'}</span>
           <span class="small" id="pa-best">${bestHtml(best)}</span></div>
         ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
     drawScore($('#sc-score', el), D, draw);
@@ -1893,15 +1974,8 @@ function mountScalesStep(el, ctx, st) {
       bindScaleOptions(el, D, (k, v) => { const ref = state.scaleList.find(x => x.type === it.type); if (k === 'oct') { ref.oct = v; delete ref.start; } if (k === 'start') ref.start = v; save(); draw(); });
       $('#sc-list', el).onclick = drawEdit;
     }
-    $$('.check li', el).forEach(li => li.onclick = () => { sc.i = +li.dataset.i; delete sc.done[items[sc.i].type]; save(); draw(); restartDrone(); });
-    $('#sc-prev', el).onclick = () => { if (sc.i > 0) { sc.i--; delete sc.done[items[sc.i].type]; save(); draw(); restartDrone(); } };
-    $('#sc-next', el).onclick = () => {
-      autoResume();
-      sc.done[it.type] = true;
-      if (!last) sc.i++; else toast('All scales ticked off for today');
-      save(); draw(); restartDrone();
-    };
-    $('#pa-tgt', el).onchange = e => { P.target[tk(it)] = clamp(+e.target.value || 80, 30, 240); save(); };
+    bindNav(items, sc, last);
+    $('#pa-tgt', el).onchange = e => { P.target[tk(it)] = clamp(+e.target.value || base, 30, 240); save(); };
     const sk = $('#pa-skip', el); if (sk) sk.onclick = () => { state.day.checked[D.skey] = 'skipped'; save(); draw(); };
     $('#pa-go', el).onclick = () => {
       if (run) { stopRun(); setGo(false); $('#pa-res', el).textContent = 'Stopped.'; return; }
@@ -1909,8 +1983,42 @@ function mountScalesStep(el, ctx, st) {
       else startRun();
     };
   };
+  const pills = (items, sc, bests) => `<ol class="check" style="margin-right:40px">${items.map((x, i) => `<li data-i="${i}" class="${sc.done[ik(x)] ? 'done' : ''} ${i === sc.i ? 'cur' : ''}" title="${esc(x.label)}"><span class="b">${sc.done[ik(x)] ? '✓' : ''}</span><span>${x.short ? esc(x.short) : SHORT[x.type] || esc(x.label)}</span>${x.drill ? '' : pillBadge(bests[getScale(x.tonic, x.type, x.oct, x.start, x.pat).skey])}</li>`).join('')}</ol>`;
+  const bindNav = (items, sc, last) => {
+    $$('.check li', el).forEach(li => li.onclick = () => { sc.i = +li.dataset.i; delete sc.done[ik(items[sc.i])]; save(); draw(); restartDrone(); });
+    $('#sc-prev', el).onclick = () => { if (sc.i > 0) { sc.i--; delete sc.done[ik(items[sc.i])]; save(); draw(); restartDrone(); } };
+    $('#sc-next', el).onclick = () => {
+      autoResume();
+      sc.done[ik(it)] = true;
+      if (!last) sc.i++; else toast('All scales ticked off for today');
+      save(); draw(); restartDrone();
+    };
+  };
+  // the day's drill: the phrase on its own, and three ways through it, each ticked when it's gone clean
+  const STAGES = [['drill', 'Landing drill', 'just the jump that goes wrong'], ['step', 'Step through', 'each note landed, untimed'], ['loop', 'Loop slowly', 'in time, getting faster']];
+  function drawDrill(items, sc, last, allDone) {
+    const dr = it.drill;
+    el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
+      <div class="scales pills">${pills(items, sc, state.day.best || {})}
+      <div><p style="margin:10px 0 0">${esc(dr.text)}</p>
+        <div class="score" id="sc-score" style="position:relative"></div>
+        <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)}</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
+        <div class="playrow" id="dr-row"><button id="pa-go" hidden>${I.stop} Stop</button>${STAGES.map(([k, l, h]) => `<button data-st="${k}" title="${h}">${l}</button>`).join('')}
+          <span class="res muted small" id="pa-res">Three clean in a row finishes each one. Start with the landing drill, ${STAGES[0][2]}; then the phrase note by note, then in time.</span></div></div></div>`;
+    drawScore($('#sc-score', el), D, draw);
+    bindNav(items, sc, last); stageTicks();
+    $('.more', el).onclick = drawEdit;
+    $('#pa-go', el).onclick = () => { stopRun(); setGo(false); $('#pa-res', el).textContent = 'Stopped.'; };
+    const all = D.notes.map((_, i) => i);
+    $$('[data-st]', el).forEach(b => b.onclick = () => {
+      if (b.dataset.st === 'loop') startLoop(0, D.notes.length - 1);
+      else startStep(b.dataset.st === 'drill' ? { kind: 'drill', idxs: [dr.dep - dr.a, dr.land - dr.a] } : { kind: 'step', idxs: all });
+    });
+  }
+  const stageTicks = () => { if (!it || !it.drill) return; const done = it.drill.done, nx = STAGES.find(([k]) => !done[k]); $$('[data-st]', el).forEach(b => { const k = b.dataset.st; b.textContent = (done[k] ? '✓ ' : '') + STAGES.find(q => q[0] === k)[1]; b.classList.toggle('primary', !!nx && nx[0] === k); }); };
+  const stageDone = k => { if (!it || !it.drill) return; it.drill.done[k] = true; save(); stageTicks(); };
   function refreshSpots() {
-    const box = $('#sc-score', el); if (!box || !D) return;
+    const box = $('#sc-score', el); if (!box || !D || D.drill) return;
     const pop = $('.spot-pop', el); if (pop) pop.remove();
     drawSpots(box, D, troubleSpots(D), (sp, g) => openSpot(sp, g, box));
   }
@@ -1936,7 +2044,7 @@ function mountScalesStep(el, ctx, st) {
   }
   const sc_i = () => scDay().i;
   const markPill = (i, b) => { const li = $$('.check li', el)[i]; if (!li) return; const old = $('.gb', li); if (old) old.remove(); li.insertAdjacentHTML('beforeend', pillBadge(b)); };
-  const setGo = (on, label) => { const b = $('#pa-go', el); if (b) { b.innerHTML = on ? I.stop + ' Stop' : I.play + ' ' + (label || (state.day.checked[D.skey] ? 'Play along' : 'Check run')); b.classList.toggle('primary', !on); } const s2 = $('#pa-skip', el); if (s2) s2.hidden = on || !!state.day.checked[D.skey]; };
+  const setGo = (on, label) => { const b = $('#pa-go', el); if (b && D.drill) { b.hidden = !on; return; } if (b) { b.innerHTML = on ? I.stop + ' Stop' : I.play + ' ' + (label || (state.day.checked[D.skey] ? 'Play along' : 'Check run')); b.classList.toggle('primary', !on); } const s2 = $('#pa-skip', el); if (s2) s2.hidden = on || !!state.day.checked[D.skey]; };
   const noteEls = () => { const e = $$('#sc-score .abcjs-note', el); return e.length === D.notes.length ? e : []; };
   const tuning = () => { const L = ctx.lanes(); return { info: laneInfo(L.tonic, L.mode), J: tuneTable() }; };
 
@@ -1951,11 +2059,11 @@ function mountScalesStep(el, ctx, st) {
     if (!A.Mic.running && !(await startMic())) { toast('This needs the microphone'); return; }
     stopRun();
     const els = noteEls(), { info, J } = tuning(), col = colors();
-    const idx = cfg.idxs, N = idx.length, gate = q => cfg.kind === 'drill' && q === 0 ? 25 : 12;
+    const idx = cfg.idxs, N = idx.length, gate = q => cfg.kind === 'drill' && q === 0 ? 25 : TOL();
     const tg = q => targetOf(D.notes[idx[q]].midi, info, J);
     const fresh = () => idx.map(() => ({ land: null, settle: null, passed: false }));
     // firstLand: the first landing on each note this run, kept even if you go back and land it again (it's what's recorded)
-    let tries = [], firstLand = [], marks = fresh(), p = 0, arr = null, streak = 0, rounds = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null;
+    let firstLand = [], marks = fresh(), p = 0, arr = null, streak = 0, rounds = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null;
     run = { els, raf: 0 };
     el.classList.add('running'); traceHush = false; paGuide = null;   // these are for listening and adjusting: the trace stays fully on
     els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
@@ -1976,9 +2084,9 @@ function mountScalesStep(el, ctx, st) {
       // end of the notes
       if (cfg.kind === 'check') { finishCheck(); return; }
       rounds++;
-      const clean = cfg.kind === 'drill' ? marks[1].land != null && Math.abs(marks[1].land) <= 12 : marks.every(m => m.land != null && Math.abs(m.land) <= 12);
+      const clean = cfg.kind === 'drill' ? marks[1].land != null && Math.abs(marks[1].land) <= TOL() : marks.every(m => m.land != null && Math.abs(m.land) <= TOL());
       streak = clean ? streak + 1 : 0;
-      if (streak >= 3) { stopRun(true); setGo(false); res.innerHTML = `${label} done: three clean in a row ✓`; toast(`${label}: three clean in a row`); return; }
+      if (streak >= 3) { stageDone(cfg.kind); stopRun(true); setGo(false); res.innerHTML = `${label} done: three clean in a row ✓`; toast(`${label}: three clean in a row`); return; }
       say(`${clean ? 'Clean' : 'Not quite'} · ${streak} clean in a row (3 to finish)`);
       wait = performance.now() + 900;   // a moment to see the colours, then round again
     };
@@ -1987,9 +2095,9 @@ function mountScalesStep(el, ctx, st) {
       marks.forEach((m, q) => { devs[idx[q]] = firstLand[q] != null ? firstLand[q] : m.land; settle[idx[q]] = m.settle; });
       recordScaleRun(D.skey, 'check', devs, settle);
       state.day.checked[D.skey] = true;
-      const fl = marks.map((m, q) => firstLand[q] != null ? firstLand[q] : m.land), heard = fl.filter(v => v != null), first = heard.filter(v => Math.abs(v) <= 12).length;
+      const fl = marks.map((m, q) => firstLand[q] != null ? firstLand[q] : m.land), heard = fl.filter(v => v != null), first = heard.filter(v => Math.abs(v) <= TOL()).length;
       let slow = -1; marks.forEach((m, q) => { if (m.settle != null && (slow < 0 || m.settle > marks[slow].settle)) slow = q; });
-      const html = `Check run done: landed within 12¢ first time on <b>${first} of ${N}</b> notes${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
+      const html = `Check run done: landed within ${TOL()}¢ first time on <b>${first} of ${N}</b> notes${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
       P.last = { key: D.skey, text: html }; save();
       stopRun(true); setGo(false, 'Play along'); res.innerHTML = html; refreshSpots();
     };
@@ -2006,7 +2114,7 @@ function mountScalesStep(el, ctx, st) {
       // the landing: the first moments after the finger is down (70–170 ms after arriving), before any rolling
       if (arr && arr.land == null && now > arr.t + 0.19) {
         const w = live.filter(d => d.t >= arr.t + 0.07 && d.t <= arr.t + 0.17 && d.midi != null && Math.abs(d.midi - T) < 0.5).map(d => (d.midi - T) * 100).sort((a, b) => a - b);
-        if (w.length >= 3) { arr.land = w[w.length >> 1]; if (marks[p].land == null) { marks[p].land = arr.land; marks[p].t0 = arr.t; } if (firstLand[p] == null) firstLand[p] = arr.land; tries[p] = (tries[p] || 0) + 1; } else arr = null;   // a blip, not a landing
+        if (w.length >= 3) { arr.land = w[w.length >> 1]; if (marks[p].land == null) { marks[p].land = arr.land; marks[p].t0 = arr.t; } if (firstLand[p] == null) firstLand[p] = arr.land; } else arr = null;   // a blip, not a landing
       }
       // left the note (nothing near it for 0.15 s: a new bow, a lifted finger, the note before): the next arrival is
       // a fresh landing
@@ -2191,9 +2299,9 @@ function mountScalesStep(el, ctx, st) {
         const clean = marks.every(dv => dv != null && Math.abs(dv) < 12.5);
         streak = clean ? streak + 1 : 0; marks = []; rep++; guide();
         if (streak >= 3) {
-          stopRun(true);
+          stageDone('loop'); stopRun(true);
           if (bpm >= goal) { setGo(false); res.innerHTML = `Phrase secure at ♩ ${bpm} ✓`; toast('Phrase secure at your tempo'); return; }
-          const nb = Math.min(goal, bpm + 4); res.innerHTML = `Three clean in a row: up to ♩ ${nb}`; setTimeout(() => startLoop(a, b, nb), 900); return;
+          const nb = Math.min(goal, bpm + 4); res.innerHTML = `Three clean in a row: up to ♩ ${nb}`; loopT = setTimeout(() => startLoop(a, b, nb), 900); return;
         }
         res.innerHTML = `Loop at ♩ ${bpm} · ${clean ? 'clean' : 'not quite'} · ${streak} clean in a row (3 to ${bpm >= goal ? 'finish' : 'speed up'})`;
       }
@@ -2205,12 +2313,12 @@ function mountScalesStep(el, ctx, st) {
     stopRun();
     const own = route === 'practice' && curStep() && curStep().scaleTypes;
     const split = route === 'practice' && curStep() && curStep().split, sv = route === 'practice' && curStep() && curStep().kind === 'scalevar';
-    el.innerHTML = `<div class="row"><b class="grow">${own ? 'Scale list for ' + esc(curStep().name) + (usesSat() ? ' (Saturdays)' : '') : 'Today’s scale list'}</b><button class="primary" id="se-done">Done</button></div>
+    el.innerHTML = `<div class="row"><b class="grow">${own ? `Scale list for ${esc(curStep().name)}${state.sessions.length > 1 ? ` (${esc(sess().name)})` : ''}` : 'Today’s scale list'}</b><button class="primary" id="se-done">Done</button></div>
       <div class="row" style="margin:8px 0 12px"><span class="muted">Key of the week</span><select id="se-kow">${MAJ_KEYS.map(k => `<option value="${k}" ${k === state.settings.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select><span class="muted small">Major and minor both start on this note.</span></div>
       ${split ? `<p class="muted small" style="margin:0 0 10px">${esc(curStep().name)} splits the list over two days. Day A: ${CORE_AB.A.map(t => S.TYPES[t].label.toLowerCase()).join(', ')}. Day B: ${CORE_AB.B.map(t => S.TYPES[t].label.toLowerCase()).join(', ')}, and a review of the Day A item with the most trouble spots. Today is Day ${state.day.coreAB || 'A'}; switch from the menu. ${curStep().kind === 'scalevar' ? '' : 'The ticks below are the list used elsewhere (the Scales tool).'}</p>` : ''}
-      ${sv ? `<p class="muted small" style="margin:0 0 10px">Scale variations play the major and a minor of the key of the week, in today’s pattern (broken thirds, fourths, 3-note groups, sixths, one a day in turn). Pick another pattern for today from the menu.</p>` : ''}
+      ${sv ? `<p class="muted small" style="margin:0 0 10px">Scale variations play the major and a minor of the key of the week, in today’s pattern (broken thirds, fourths, 3-note groups, sixths, one a day in turn), after a short drill on the phrase from your regular scales that has been going wrong most. Pick another pattern for today from the menu.</p>` : ''}
       ${sv ? '' : `<ol class="check" style="grid-auto-flow:row">${state.scaleList.map((x, i) => { const on = own ? own.includes(x.type) : x.on; return `<li data-i="${i}" class="${on ? 'done' : ''}"><span class="b">${on ? '✓' : ''}</span><span>${S.TYPES[x.type].label}</span></li>`; }).join('')}</ol>`}`;
-    $('#se-kow', el).onchange = e => { state.settings.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; state.day.svSc = null; state.day.coreReview = null; save(); };
+    $('#se-kow', el).onchange = e => { state.settings.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; state.day.svSc = null; state.day.coreReview = null; state.day.svDrill = null; save(); };
     $$('.check li', el).forEach(li => li.onclick = () => {
       const x = state.scaleList[+li.dataset.i];
       if (own) { const j = own.indexOf(x.type); if (j >= 0) { if (own.length > 1) own.splice(j, 1); } else own.push(x.type); state.day.scales = { i: 0, done: {} }; }
@@ -2243,7 +2351,7 @@ function editFinger(D, i, after) {
 /* ================= pieces ================= */
 /* ================= finger work ================= */
 // today's drill: the next in the rotation, unless you pick another
-function fwDrill() { const d = state.day; if (!d.fwDrill) d.fwDrill = state.fw.next || 1; return d.fwDrill; }
+function fwDrill() { const d = state.day; if (!d.fwDrill) d.fwDrill = schedPick(schedState(), 'fingers').fw || 1; return d.fwDrill; }
 function fwSummary(e) {
   const S = e.sets, mid = a => { a = a.filter(x => x != null).sort((x, y) => x - y); return a.length ? a[a.length >> 1] : null; };
   if (e.drill === 1) { const v = mid(S.map(x => x.settle)); return v != null ? `settling ${v} ms` : `${S.length} sets`; }
@@ -2342,7 +2450,6 @@ function mountFingers(el, st) {
     let lg = state.fw.log.find(x => x.date === state.day.date && x.drill === drill);
     if (!lg) { lg = { date: state.day.date, drill, sets: [] }; state.fw.log.unshift(lg); state.fw.log = state.fw.log.slice(0, 60); }
     lg.sets.push({ bpm: R.bpm, played: R.played, settle: R.settle, slowest: R.slowest && R.slowest.p, sync: R.sync, ratio: R.ratio, duty: R.duty, even: R.even, inTune: R.inTune, ladder: R.ladder, opts: R.opts });
-    state.fw.next = drill % 4 + 1;
     save(); show(R, v, n); drawSets();
   };
   const loop = setInterval(() => {
@@ -2363,27 +2470,39 @@ function mountFingers(el, st) {
   }, 100);
   cleanup.push(() => clearInterval(loop));
 }
+/* Pieces: your own notes for the section, kept from day to day. Add with the button (or Enter), tap a note to change
+   it, × to remove it (with a moment to undo). What you're typing survives a switch to another app. */
+const noteDraft = {};
 function mountPieces(el, st) {
-  let editing = false;
+  const notes = () => (state.pieceNotes[st.id] = state.pieceNotes[st.id] || []);
+  let editId = null, adding = !!noteDraft[st.id];
+  const box = (val, label) => `<textarea class="note-in" rows="2" maxlength="600" aria-label="Note" placeholder="e.g. Bars 24–32: slow the shift, listen for the C♯">${esc(val)}</textarea>
+    <div class="row" style="justify-content:flex-end"><button class="ghost" data-x>Cancel</button><button class="primary" data-ok>${label}</button></div>`;
   const draw = () => {
-    // a one-piece step: pick today's piece from the list (remembered), the others tucked away
-    const one = st && st.onePiece && state.pieces.length > 1 && !editing;
-    if (one) state.day.piece = clamp(state.day.piece != null ? state.day.piece : state.ui.onePiece || 0, 0, state.pieces.length - 1);
-    // older pieces: everything but the main piece (the one picked for the main-piece step)
-    const other = st && st.otherPieces && !editing, mainI = clamp(state.day.piece != null ? state.day.piece : state.ui.onePiece || 0, 0, Math.max(0, state.pieces.length - 1));
-    const shown = one ? [state.pieces[state.day.piece]] : other ? state.pieces.filter((_, i) => i !== mainI || state.pieces.length === 1) : state.pieces;
-    el.innerHTML = `<button class="icon ghost more" aria-label="${editing ? 'Finish editing' : 'Edit pieces'}">${editing ? '✓' : I.edit}</button><h3>${one ? (st.name === 'Main piece' ? 'Main piece' : 'Today’s piece') : other ? 'Older pieces' : 'Current pieces'}</h3>
-      ${other && state.pieces.length <= 1 ? '<p class="muted small">Add pieces you’re keeping up (other movements, pieces you’ve learned) with the edit button. The main piece is left out of this list.</p>' : ''}
-      ${one ? `<div class="seg-ctl" style="margin:0 0 12px">${state.pieces.map((p, i) => `<button class="${i === state.day.piece ? 'on' : ''}" data-pk="${i}">${esc(p.name.length > 28 ? p.name.slice(0, 26) + '…' : p.name)}</button>`).join('')}</div>` : ''}
-      <div class="pieces">${shown.map((p, i) => editing
-        ? `<div class="piece"><input class="plain" data-i="${i}" data-f="name" value="${esc(p.name)}" style="font-weight:700;font-size:18px" aria-label="Piece name"><input class="plain muted" data-i="${i}" data-f="focus" value="${esc(p.focus)}" placeholder="What to focus on" aria-label="Focus"><div class="row"><span class="grow"></span><button class="ghost" data-del="${i}">Remove</button></div></div>`
-        : `<div class="piece"><b>${esc(p.name)}</b>${p.focus ? `<div class="muted">${esc(p.focus)}</div>` : ''}</div>`).join('')}
-      ${editing ? '<button id="pc-add" style="justify-self:start">Add piece</button>' : ''}</div>`;
-    $('.more', el).onclick = () => { editing = !editing; save(); draw(); };
-    $$('[data-pk]', el).forEach(b => b.onclick = () => { state.day.piece = state.ui.onePiece = +b.dataset.pk; save(); draw(); });
-    $$('input[data-i]', el).forEach(inp => inp.oninput = () => { state.pieces[+inp.dataset.i][inp.dataset.f] = inp.value; save(); });
-    $$('[data-del]', el).forEach(b => b.onclick = () => { state.pieces.splice(+b.dataset.del, 1); save(); draw(); });
-    const add = $('#pc-add', el); if (add) add.onclick = () => { state.pieces.push({ name: 'New piece', focus: '' }); save(); draw(); };
+    const list = notes();
+    el.innerHTML = `<h3>Notes</h3>
+      ${list.length ? `<ol class="notes">${list.map(n => n.id === editId ? `<li class="editing">${box(n.text, 'Save')}</li>`
+        : `<li><button class="tx" data-edit="${n.id}" title="Tap to change">${esc(n.text)}</button><button class="icon ghost" data-del="${n.id}" aria-label="Remove this note">✕</button></li>`).join('')}</ol>`
+        : adding ? '' : '<p class="muted" style="margin:0 0 10px">Nothing here yet. Add what you’re working on: a passage, a bowing, something your teacher said.</p>'}
+      ${adding ? `<div class="note-new">${box(noteDraft[st.id] || '', 'Add')}</div>` : editId ? '' : '<button class="primary" id="nt-add">+ Add note</button>'}`;
+    const add = $('#nt-add', el); if (add) add.onclick = () => { adding = true; editId = null; draw(); };
+    $$('[data-edit]', el).forEach(b => b.onclick = () => { editId = b.dataset.edit; adding = false; draw(); });
+    $$('[data-del]', el).forEach(b => b.onclick = () => {
+      const i = list.findIndex(n => n.id === b.dataset.del); if (i < 0) return;
+      const [gone] = list.splice(i, 1); save(); draw();
+      toast('Note removed.', { label: 'Undo', fn: () => { list.splice(Math.min(i, list.length), 0, gone); save(); if (el.isConnected) draw(); else render(); } });
+    });
+    const inp = $('.note-in', el); if (!inp) return;
+    const close = () => { if (adding) delete noteDraft[st.id]; adding = false; editId = null; draw(); };
+    const ok = () => {
+      const t = inp.value.trim();
+      if (adding) { if (!t) { close(); return; } list.push({ id: uid(), text: t }); delete noteDraft[st.id]; save(); draw(); return; }   // stays open for the next one
+      const n = list.find(q => q.id === editId); if (n && t) { n.text = t; save(); } close();
+    };
+    inp.oninput = () => { if (adding) noteDraft[st.id] = inp.value; };
+    inp.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ok(); } if (e.key === 'Escape') close(); };
+    $('[data-ok]', el).onclick = ok; $('[data-x]', el).onclick = close;
+    inp.focus({ preventScroll: true }); inp.setSelectionRange(inp.value.length, inp.value.length); inp.scrollIntoView({ block: 'nearest' });
   };
   draw();
 }
@@ -2417,23 +2536,21 @@ function vScalesTool(c) {
     $('.more', c).onclick = () => { opts = !opts; draw(); };
     $('#bw-key', c).onchange = e => { b.tonic = e.target.value; b.start = null; save(); draw(); };
     $('#bw-type', c).onchange = e => { b.type = e.target.value; b.tonic = S.bestSpelling(b.tonic, S.TYPES[b.type].minor); b.start = null; save(); draw(); };
-    $('#bw-play', c).onclick = () => { const t0 = A.getCtx().currentTime + 0.1, dur = 0.42; D.notes.forEach((n, i) => A.playNote(n.midi, t0 + i * dur, dur * (i === D.notes.length - 1 ? 3 : 0.92), state.settings.timbre)); };
+    $('#bw-play', c).onclick = () => { A.stopNotes(); const t0 = A.getCtx().currentTime + 0.1, dur = 0.42; D.notes.forEach((n, i) => A.playNote(n.midi, t0 + i * dur, dur * (i === D.notes.length - 1 ? 3 : 0.92), state.settings.timbre)); };
     if (opts) bindScaleOptions(c, D, (k, v) => { if (k === 'oct') { b.oct = v; b.start = null; } if (k === 'start') b.start = v; save(); draw(); });
   };
   draw();
 }
 
 /* ================= edit routine ================= */
-let editPlan = null;
+let editPlan = null;   // the id of the session being edited (today's, unless another was picked)
 // minutes in a day: steps that alternate count once (the longest of their group)
 function dayTotal(steps) { const g = {}; let t = 0; for (const s of steps) { if (s.alt) g[s.alt] = Math.max(g[s.alt] || 0, s.min); else t += s.min; } return t + Object.values(g).reduce((a, b) => a + b, 0); }
 function vEdit(c) {
-  const sat = (editPlan || (usesSat() ? 'sat' : 'main')) === 'sat';
-  if (sat && !state.satSteps) state.satSteps = makeSat(state.routine);
-  const steps = sat ? state.satSteps : state.routine;
-  const seg = `<div class="seg-ctl" id="ed-plan"><button data-v="main" class="${sat ? '' : 'on'}">Every day</button><button data-v="sat" class="${sat ? 'on' : ''}">Saturdays</button></div>`;
+  const x = sessById(editPlan) || sess(), steps = x.steps, today = x === sess();
   c.innerHTML = `<div style="max-width:900px;width:100%;margin:0 auto;display:grid;gap:12px">
-    <div class="row">${seg}${sat ? `<label class="row small" style="gap:6px;margin-left:8px"><input type="checkbox" id="ed-saton" ${state.satOn ? 'checked' : ''}>Use on Saturdays</label>` : ''}</div>
+    ${state.sessions.length > 1 ? `<div class="seg-ctl" id="ed-plan" style="justify-self:start">${state.sessions.map(q => `<button data-v="${q.id}" class="${q === x ? 'on' : ''}">${esc(q.name)}</button>`).join('')}</div>` : ''}
+    <div class="row"><input type="text" id="ed-name" value="${esc(x.name)}" maxlength="40" aria-label="Session name" style="flex:1 1 200px">${dayPick(x)}</div>
     <div class="row"><span class="grow muted">Total <b id="ed-total">${fmtMin(dayTotal(steps))}</b></span><button id="ed-add">Add step</button><button class="primary" id="ed-done">Done</button></div>
     <ol class="editlist">${steps.map((s, i) => `<li data-i="${i}">
       <input type="text" value="${esc(s.name)}" data-f="name" aria-label="Step name">
@@ -2443,23 +2560,118 @@ function vEdit(c) {
       <input type="text" value="${esc(s.note || '')}" data-f="note" placeholder="Optional note shown during this step" style="grid-column:1/-1" aria-label="Note">
       ${s.alt && steps.filter(x => x.alt === s.alt).length > 1 ? `<div class="muted small" style="grid-column:1/-1">Alternates day by day with ${steps.filter(x => x.alt === s.alt && x !== s).map(x => esc(x.name)).join(', ')} <button class="ghost small" data-unalt>Stop alternating</button></div>` : ''}
     </li>`).join('')}</ol>
-    <button class="ghost" id="ed-reset" style="justify-self:start">${sat ? 'Reset to the default Saturday routine' : 'Reset to the default routine'}</button></div>`;
+    <button class="ghost" id="ed-sess" style="justify-self:start">All sessions, and new ones from a preset</button></div>`;
+  bindDayPick(c);
+  // moving or removing steps keeps your place in today's session
+  const keepPlace = fn => { const cur = curStep(); fn(); if (today) state.day.idx = Math.max(0, state.steps.indexOf(cur)); save(); render(); };
   $$('.editlist li', c).forEach(li => {
     const i = +li.dataset.i;
-    $$('[data-f]', li).forEach(inp => inp.onchange = () => { const f = inp.dataset.f; steps[i][f] = f === 'min' ? Math.max(1, +inp.value || 1) : inp.value; if (f === 'kind') delete state.stepTools[steps[i].id]; save(); $('#ed-total').textContent = fmtMin(dayTotal(steps)); });
+    $$('[data-f]', li).forEach(inp => inp.onchange = () => { const f = inp.dataset.f; steps[i][f] = f === 'min' ? Math.max(1, +inp.value || 1) : inp.value; if (f === 'kind') {
+        // a step shared with another session becomes its own when it turns into something else
+        if (state.sessions.some(q => q !== x && q.steps.some(z => z.id === steps[i].id))) steps[i].id = uid();
+        ['scaleTypes', 'split', 'alt', 'onePiece', 'otherPieces'].forEach(k => delete steps[i][k]); delete state.stepTools[steps[i].id];
+      } save(); $('#ed-total').textContent = fmtMin(dayTotal(steps)); });
     const ua = $('[data-unalt]', li); if (ua) ua.onclick = () => { const g = steps[i].alt; steps.filter(x => x.alt === g).forEach(x => delete x.alt); save(); render(); };
-    $$('[data-mv]', li).forEach(b => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return; const cur = curStep(); [steps[i], steps[j]] = [steps[j], steps[i]]; if (sat === usesSat()) state.day.idx = Math.max(0, state.steps.indexOf(cur)); save(); render(); });
-    $('[data-del]', li).onclick = () => { if (!twoTap('del' + i, 'Tap ✕ again to delete')) return; const cur = curStep(); steps.splice(i, 1); if (sat === usesSat()) state.day.idx = Math.max(0, state.steps.indexOf(cur)); save(); render(); };
+    $$('[data-mv]', li).forEach(b => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return; keepPlace(() => { [steps[i], steps[j]] = [steps[j], steps[i]]; }); });
+    $('[data-del]', li).onclick = () => { if (!twoTap('del' + i, 'Tap ✕ again to delete')) return; keepPlace(() => steps.splice(i, 1)); };
   });
   $$('#ed-plan button', c).forEach(b => b.onclick = () => { editPlan = b.dataset.v; render(); });
-  const so = $('#ed-saton', c); if (so) so.onchange = () => { state.satOn = so.checked; save(); };
+  $('#ed-name').onchange = e => { x.name = e.target.value.trim() || x.name; save(); render(); };
+  $('#ed-sess').onclick = () => go('sessions');
   $('#ed-add').onclick = () => { steps.push({ id: uid(), name: 'New step', min: 10, kind: 'plain', note: '' }); save(); render(); };
   $('#ed-done').onclick = () => { editPlan = null; go('practice'); };
-  $('#ed-reset').onclick = () => {
-    if (!twoTap('reset', 'Tap again to reset the routine')) return;
-    if (sat) state.satSteps = makeSat(state.routine); else state.routine = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s }));
-    if (sat === usesSat()) state.day.idx = 0; save(); render();
+}
+/* ================= sessions ================= */
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], WEEK = [1, 2, 3, 4, 5, 6, 0];
+// the weekdays a session is used on automatically; the main one covers every day no other session claims
+function dayPick(x) {
+  if (x === mainSess()) return '<span class="muted small">Used on every day no other session has</span>';
+  return `<div class="days" data-s="${x.id}" role="group" aria-label="Used automatically on">${WEEK.map(d => `<button data-d="${d}" class="${x.days.includes(d) ? 'on' : ''}" aria-pressed="${x.days.includes(d)}" aria-label="${DAY_NAMES[d]}">${DAY_NAMES[d].slice(0, 2)}</button>`).join('')}</div>`;
+}
+function bindDayPick(root) {
+  $$('.days', root).forEach(g => g.onclick = e => {
+    const b = e.target.closest('button'); if (!b) return; const d = +b.dataset.d, x = sessById(g.dataset.s), had = x.days.includes(d);
+    state.sessions.forEach(q => { q.days = q.days.filter(v => v !== d); }); if (!had) x.days.push(d);
+    save(); render();
+  });
+}
+const whenText = x => x === mainSess() ? 'Every other day' : x.days.length ? WEEK.filter(d => x.days.includes(d)).map(d => DAY_NAMES[d] + 's').join(', ') : 'Only when you pick it';
+function vSessions(c) {
+  let making = state.ui.newSess === true;
+  c.innerHTML = `<div style="max-width:900px;width:100%;margin:0 auto;display:grid;gap:14px">
+    <p class="muted" style="margin:0">Keep a session for each kind of day. Sections of the same kind share their time, tempos and notes between sessions, so you can switch part-way through.</p>
+    ${state.sessions.map(x => `<div class="panel sess"><div class="row"><b class="grow" style="font-size:19px">${esc(x.name)}</b><span class="muted">${fmtMin(dayTotal(x.steps))}</span></div>
+      <div class="muted small" style="margin:4px 0 10px">${x.steps.map(q => `${esc(q.name)} ${q.min}`).join(' · ') || 'No steps yet'}</div>
+      <div class="row" style="margin-bottom:10px">${dayPick(x)}</div>
+      <div class="row">${x === sess() ? '<span class="muted small" style="padding:0 6px">In use today ✓</span>' : `<button data-use="${x.id}">Use today</button>`}
+        <button class="ghost" data-ed="${x.id}">Edit</button><button class="ghost" data-copy="${x.id}">Copy</button>
+        ${x === mainSess() ? '' : `<button class="ghost" data-main="${x.id}">Make main</button><button class="ghost" data-rm="${x.id}">Delete</button>`}</div></div>`).join('')}
+    ${making ? '<div class="panel" id="ss-new"></div>' : '<button class="primary" id="ss-add" style="justify-self:start">+ New session</button>'}</div>`;
+  bindDayPick(c);
+  const setMaking = v => { state.ui.newSess = v; render(); };
+  $$('[data-use]', c).forEach(b => b.onclick = () => { stopStepAudio(); setPlan(b.dataset.use); go('practice'); });
+  $$('[data-ed]', c).forEach(b => b.onclick = () => { editPlan = b.dataset.ed; go('edit'); });
+  $$('[data-copy]', c).forEach(b => b.onclick = () => { const x = sessById(b.dataset.copy); state.sessions.push({ id: uid(), name: x.name + ' copy', days: [], steps: x.steps.map(q => ({ ...q, ...(q.scaleTypes ? { scaleTypes: q.scaleTypes.slice() } : {}) })) }); save(); render(); });
+  $$('[data-main]', c).forEach(b => b.onclick = () => { const x = sessById(b.dataset.main); state.mainSession = x.id; x.days = []; save(); render(); });
+  $$('[data-rm]', c).forEach(b => b.onclick = () => {
+    if (!twoTap('rm' + b.dataset.rm, 'Tap Delete again to remove this session')) return;
+    if (sess().id === b.dataset.rm) { stopStepAudio(); setPlan(state.mainSession); }
+    state.sessions = state.sessions.filter(q => q.id !== b.dataset.rm); save(); render();
+  });
+  const add = $('#ss-add', c); if (add) add.onclick = () => setMaking(true);
+  const nw = $('#ss-new', c);
+  if (nw) {
+    presetPicker(nw, { level: state.settings.level || 'mid', min: 30, ok: 'Add session', cancel: () => setMaking(false), done: (level, min) => {
+      state.sessions.push({ id: uid(), name: fmtMin(min).replace(' min', ' minutes'), days: [], steps: adoptIds(Presets.build(level, min)) });
+      setMaking(false); save(); toast('Session added. Pick its days, or use it any time.');
+    } });
+    nw.scrollIntoView({ block: 'nearest' });
+  }
+}
+// choose a level and a length, and see the routine that makes
+function presetPicker(el, o) {
+  let level = o.level, min = o.min;
+  const draw = () => {
+    const L = Presets.LEVELS[level], steps = Presets.build(level, min), seen = new Set();
+    el.innerHTML = `<div class="lbl">Level</div><div class="levels">${Object.entries(Presets.LEVELS).map(([k, v]) => `<button data-l="${k}" class="${k === level ? 'on' : ''}" aria-pressed="${k === level}"><b>${v.name}</b><span>${v.sub}</span></button>`).join('')}</div>
+      <div class="lbl" style="margin-top:16px">Time to practise</div><div class="seg-ctl" id="pp-t">${Presets.TIMES.map(t => `<button data-v="${t}" class="${t === min ? 'on' : ''}">${fmtMin(t)}</button>`).join('')}</div>
+      <ol class="pp-steps">${steps.map(s => { if (s.alt && seen.has(s.alt)) return ''; seen.add(s.alt || s); const both = s.alt ? steps.filter(q => q.alt === s.alt).map(q => q.name) : [s.name]; return `<li><span>${both.map(esc).join(' or ')}${both.length > 1 ? ' <span class="muted small">(taking turns)</span>' : ''}</span><span class="muted">${s.min} min</span></li>`; }).join('')}</ol>
+      <div class="row"><button class="primary" id="pp-ok" style="min-height:52px;padding:0 26px">${o.ok}</button>${o.cancel ? '<button class="ghost" id="pp-x">Cancel</button>' : ''}<span class="muted small">You can change any of it later.</span></div>`;
+    $$('[data-l]', el).forEach(b => b.onclick = () => { level = b.dataset.l; draw(); });
+    $('#pp-t', el).onclick = e => { const b = e.target.closest('button'); if (b) { min = +b.dataset.v; draw(); } };
+    $('#pp-ok', el).onclick = () => o.done(level, min, L);
+    const x = $('#pp-x', el); if (x) x.onclick = o.cancel;
   };
+  draw();
+}
+// the first time the app is opened on a device
+function vWelcome(c) {
+  c.innerHTML = `<div style="max-width:820px;width:100%;margin:auto;display:grid;gap:16px;padding:8px 0 24px">
+    <div><h1 style="font-size:clamp(30px,4.5vw,44px);margin:0">Practice Room</h1>
+      <p class="muted" style="margin:6px 0 0">A guided violin practice, one section at a time, that listens to your tuning, tone and rhythm. Pick a starting point.</p></div>
+    <div class="panel" id="wl-p"></div>
+    <p class="muted small" style="margin:0">The microphone is used only to hear you play. Sound is never sent anywhere, and your practice record stays on this device.</p>
+    <div class="row"><button class="ghost small" id="wl-restore">I have a backup from another device</button><input type="file" id="wl-file" accept=".json,application/json" hidden></div></div>`;
+  presetPicker($('#wl-p', c), { level: 'mid', min: 45, ok: 'Start', done: (level, min, L) => {
+    state.sessions = [{ id: 'main', name: 'My routine', days: [], steps: Presets.build(level, min).map(s => ({ id: uid(), ...s })) }];
+    state.mainSession = 'main';
+    Object.assign(state.settings, { level, tol: L.tol, baseTarget: L.target });
+    state.scaleList.forEach(x => { x.oct = x.type === 'chromatic' ? 1 : L.oct; x.on = L.scales.includes(x.type); });
+    state.sight.grade = L.sight;
+    delete state.needSetup;
+    state.day = null; ensureDay(); saveNow(); go('practice');
+  } });
+  $('#wl-restore', c).onclick = () => $('#wl-file', c).click();
+  $('#wl-file', c).onchange = e => { const f = e.target.files[0]; if (f) f.text().then(restoreBackup); };
+}
+// replace everything on this device with a backup, then start again from it
+function restoreBackup(txt) {
+  try {
+    const o = JSON.parse(txt); if (!o || !(o.steps || o.routine || (Array.isArray(o.sessions) && o.sessions.length))) throw 0;
+    localStorage.setItem(KEY, JSON.stringify(o));
+    clearTimeout(saveT); saveNow = () => {};   // leaving the page saves: that must not put the old data back
+    location.reload();
+  } catch (e) { toast('That backup could not be read'); }
 }
 let tapKey = null, tapT = 0;
 function twoTap(k, msg) { if (tapKey === k && Date.now() - tapT < 3000) { tapKey = null; return true; } tapKey = k; tapT = Date.now(); toast(msg); return false; }
@@ -2472,6 +2684,7 @@ function vSettings(c) {
     <div class="panel"><div class="row"><span class="grow">Appearance</span>${seg('st-theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match device']], s.theme)}</div></div>
     <div class="panel"><div class="row"><span class="grow">Key of the week</span><select id="st-kow">${MAJ_KEYS.map(k => `<option value="${k}" ${k === s.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select></div></div>
     <div class="panel"><div class="row"><span class="grow">Reference pitch A</span><select id="st-a">${[438, 439, 440, 441, 442, 443, 444].map(v => `<option ${v === s.aRef ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="muted">Hz</span></div></div>
+    <div class="panel"><div class="row"><span class="grow">Check run margin<div class="muted small">How close each note has to land in the untimed scale runs.</div></span>${seg('st-tol', [[12, '12¢'], [15, '15¢'], [20, '20¢']], TOL())}</div></div>
     <div class="panel"><div class="row"><span class="grow">Listen first in scale runs<div class="muted small">During a timed run your pitch line and the note colours stay hidden; the whole run appears when it ends.</div></span>${seg('st-lf', [['1', 'On'], ['0', 'Off']], s.listenFirst === false ? '0' : '1')}</div></div>
     <div class="panel"><div class="row"><span class="grow">Full screen on first tap<div class="muted small">Hides the browser toolbar when you start. The corners button in the top bar switches it on and off any time.</div></span>${seg('st-full', [['1', 'On'], ['0', 'Off']], s.autoFull ? '1' : '0')}</div></div>
     <details class="panel"><summary style="cursor:pointer;min-height:32px">More settings</summary><div style="display:grid;gap:16px;margin-top:12px">
@@ -2488,33 +2701,29 @@ function vSettings(c) {
   const segOn = (id, fn) => { $('#' + id).onclick = e => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); save(); render(); } }; };
   segOn('st-theme', v => { s.theme = v; applyTheme(); });
   segOn('st-full', v => { s.autoFull = v === '1'; });
+  segOn('st-tol', v => { s.tol = +v; });
   segOn('st-lf', v => { s.listenFirst = v === '1'; });
   segOn('st-aec', v => { s.aec = v === '1'; A.Mic.restart(s.aec).catch(() => {}); });
-  $('#st-kow').onchange = e => { s.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; state.day.svSc = null; state.day.coreReview = null; save(); };
+  $('#st-kow').onchange = e => { s.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; state.day.svSc = null; state.day.coreReview = null; state.day.svDrill = null; save(); };
   $('#st-a').onchange = e => { s.aRef = +e.target.value; A.setARef(s.aRef); save(); };
   $('#st-day').onchange = e => { s.dayStart = +e.target.value; save(); };
-  $('#st-restart').onclick = () => { if (!twoTap('restart', 'Tap again to restart today')) return; pauseTimer(); stopStepAudio(); state.day = null; ensureDay(); go('practice'); };
+  $('#st-restart').onclick = () => { if (!twoTap('restart', 'Tap again to restart today')) return; pauseTimer(); stopStepAudio(); const o = state.day; state.day = null; ensureDay(); ['plan', 'alt', 'svPat', 'coreAB', 'coreReview', 'fwDrill', 'bow', 'svDrill'].forEach(k => { if (o[k] != null) state.day[k] = o[k]; }); save(); go('practice'); };
   const dump = () => JSON.stringify(state);
   $('#st-copy').onclick = async () => { try { await navigator.clipboard.writeText(dump()); toast('Backup copied'); } catch (e) { $('#st-text').value = dump(); toast('Copy the text from the box'); } };
   $('#st-dl').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([dump()], { type: 'application/json' })); a.download = 'practice-room-backup-' + dayKey() + '.json'; a.click(); };
   $('#st-pick').onclick = () => $('#st-file').click();
-  const restore = txt => { try { const o = JSON.parse(txt); if (!o || !(o.steps || o.routine)) throw 0; localStorage.setItem(KEY, JSON.stringify(o)); location.reload(); } catch (e) { toast('That backup could not be read'); } };
+  const restore = restoreBackup;
   $('#st-file').onchange = e => { const f = e.target.files[0]; if (f) f.text().then(restore); };
   $('#st-restore').onclick = () => restore($('#st-text').value);
 }
 
 /* ================= boot ================= */
 ensureDay(); checkAway();
-if (state.day && !state.day.plan) { if (planFor() === 'sat') setPlan('sat'); else state.day.plan = 'main'; }
-if (state.day && !state.day.svPat) schedPlan();
-if (state.day && !state.day.alt) {
-  const cur = curStep() && curStep().id;
-  state.day.alt = {}; state.altLast = state.altLast || {};
-  for (const g of altGroups(state.routine)) { const f = state.routine.find(x => x.alt === g && x.kind === 'fingers') || state.routine.find(x => x.alt === g); state.day.alt[g] = state.altLast[g] = f.id; }
-  const j = state.steps.findIndex(x => x.id === cur); if (j >= 0) state.day.idx = j;
-  save();
-}
+if (!sessById(state.day.plan)) setPlan(planFor());
+pickAlts();
+if (!state.day.svPat) schedPlan();
 go(location.hash.slice(1) || 'practice');
+if (loadTrouble) toast('Saved practice data on this device could not be read. A copy has been kept; a backup can be restored in Settings.');
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__app = { state, go, render, live, devShade, colors, scaleItems, getScale, beamAbc, scoreScaleRun, despike, get paGuide() { return paGuide; }, quiet, editTime, openMenu };
 }

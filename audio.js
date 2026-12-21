@@ -170,12 +170,15 @@
   };
 
   // a plucked/bowed reference note of fixed length (used for "play scale" and reference strings)
+  // notes still sounding or queued, so leaving a screen can silence them
+  const queued = new Set();
+  function stopNotes() { queued.forEach(b => b.disconnect()); queued.clear(); }
   function playNote(midi, when, dur, timbre, level) {
     const c = getCtx();
     const t0 = Math.max(when || 0, c.currentTime + 0.02);
-    const bus = c.createGain(); bus.connect(master); bus.connect(wetIn);
+    const bus = c.createGain(); bus.connect(master); bus.connect(wetIn); queued.add(bus);
     makeVoice(freqOf(midi), timbre || 'cello', bus, level || 0.26, { start: t0, dur });
-    setTimeout(() => bus.disconnect(), (t0 - c.currentTime + dur + 1.5) * 1000);
+    setTimeout(() => { bus.disconnect(); queued.delete(bus); }, (t0 - c.currentTime + dur + 1.5) * 1000);
   }
 
   /* ---------- metronome ---------- */
@@ -300,10 +303,17 @@
     // how long after a click is scheduled it reaches the analyser (output + input latency); learnt from the clicks themselves
     lags: [], clickLag: null, _hfHist: [],
     async restart(aec) { this.aec = !!aec; if (this.running) { this.stop(); await this.start(); } },
-    async start() {
-      if (this.running) return true;
+    // two panels can ask for the microphone at the same moment: they share one start (two would double every reading)
+    start() {
+      if (this.running) return Promise.resolve(true);
+      if (!this._starting) this._starting = this._open().finally(() => { this._starting = null; });
+      return this._starting;
+    },
+    onLost: null,   // called if the microphone is taken away (another app, or unplugged)
+    async _open() {
       const c = getCtx();
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: this.aec, noiseSuppression: false, autoGainControl: false } });
+      const stream = this.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: this.aec, noiseSuppression: false, autoGainControl: false } });
+      stream.getAudioTracks().forEach(t => { t.onended = () => { if (this.stream === stream) { this.stop(); if (this.onLost) this.onLost(); } }; });
       this.src = c.createMediaStreamSource(this.stream);
       const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 110;   // low enough to keep the G string's fundamental strong
       this.analyser = c.createAnalyser(); this.analyser.fftSize = 2048;
@@ -326,6 +336,7 @@
     stop() {
       this.running = false; cancelAnimationFrame(this._raf);
       if (this.stream) this.stream.getTracks().forEach(t => t.stop());
+      if (this.src) { try { this.src.disconnect(); } catch (e) {} this.src = null; }
       this.stream = null;
     },
     lag() {
@@ -424,11 +435,12 @@
     stopRecording() {
       return new Promise(res => {
         const r = this.recorder; if (!r) return res(null);
+        if (r.state === 'inactive') { this.recorder = null; return res(this.chunks.length ? new Blob(this.chunks, { type: r.mimeType || 'audio/webm' }) : null); }
         r.onstop = () => res(new Blob(this.chunks, { type: r.mimeType || 'audio/webm' }));
         r.stop(); this.recorder = null;
       });
     }
   };
 
-  root.Audio2 = { loadBank, getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, yin, clack, get aRef() { return aRef; } };
+  root.Audio2 = { loadBank, getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, stopNotes, yin, clack, get aRef() { return aRef; } };
 })(window);
