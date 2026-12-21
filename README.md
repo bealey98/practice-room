@@ -6,14 +6,22 @@ Open the GitHub Pages address in Chrome on Android and choose **Install app** (o
 
 ## Files
 
-| File | What it does |
+Plain scripts, loaded in the order listed in `index.html`; there is no build step.
+
+| In `js/` | What it does |
 | --- | --- |
-| `app.js` | State, sessions, screens, scale runs and scoring |
-| `routines.js` | Preset routines by level and length |
-| `audio.js` | Drone, metronome, microphone and pitch detection |
-| `scales.js` | Scale notes, fingerings, variations and notation |
-| `fingers.js` | Finger-work drills and their scoring |
-| `sight.js` | Sight-reading pieces |
-| `sw.js` | Offline cache: bump `CACHE` with every release |
+| `core`, `state`, `day` | Helpers and fixed data; saved state, sessions and scheduling; the practice day and timer |
+| `shell`, `practice`, `screens`, `settings`, `boot` | Navigation, the practice screen, sessions and tool screens, settings, start-up |
+| `audio` | Drone, metronome, microphone and pitch detection |
+| `scales`, `scale-items`, `score`, `spots`, `scales-view` | Notes, fingerings and notation; today's list; scoring; trouble spots; the scales step |
+| `tone`, `fingers` + `fingers-view`, `sight-pieces` + `sight-view`, `pieces`, `tools`, `trace` | The other sections and panels |
+| `routines` | Preset routines by level and length |
+| `log`, `clips` | The long-term practice log, and recordings used to test the listening (both on the device only) |
+| `updates` | Moving between versions |
+
+## Changing it
+
+1. `npm install`, then `npm test` (lint, unit tests, and the app in a real browser). The same checks run on GitHub for every push.
+2. `node tools/release.mjs` before committing a release. It raises the version number and rebuilds `sw.js`, which holds a hash of every file; an update is only used if every file matches.
 
 Cello samples: VSCO 2 Community Edition (CC0). Notation: abcjs (MIT).

@@ -1,0 +1,95 @@
+// The app in a real browser (Chromium), with a silent microphone and simulated playing.
+import { chromium } from 'playwright'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), site = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-'));
+fs.cpSync(root, site, { recursive: true, filter: f => !/node_modules|\.git$/.test(f) });
+const types = { js: 'text/javascript', html: 'text/html', png: 'image/png', mp3: 'audio/mpeg', webmanifest: 'application/manifest+json' };
+const server = http.createServer((q, r) => { const f = path.join(site, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html')); fs.readFile(f, (e, b) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'Content-Type': types[f.split('.').pop()] || 'text/plain' }); r.end(b); } }); });
+await new Promise(res => server.listen(0, res)); const U = `http://localhost:${server.address().port}/`;
+const wav = path.join(site, 'silent.wav'); { const n = 48000 * 20 * 2, b = Buffer.alloc(44 + n); b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(48000, 24); b.writeUInt32LE(96000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n, 40); fs.writeFileSync(wav, b); }
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + wav, '--autoplay-policy=no-user-gesture-required'] });
+const errors = []; let failed = 0; const only = process.argv[2];
+const ok = (c, m, x) => { if (!c) throw new Error(m + (x === undefined ? '' : ': ' + JSON.stringify(x))); };
+const KEY = 'practice-room.v2', V32 = fs.readFileSync(path.join(root, 'tests/fixtures/state-v32.json'), 'utf8');
+async function test(name, fn) { if (only && !name.includes(only)) return; const n = errors.length; try { await fn(); ok(errors.length === n, 'page errors', errors.slice(n)); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + e.message.split('\n').slice(0, 4).join('\n     ')); } }
+async function open({ date = '2026-12-21T15:00:00Z', seed = V32, viewport = { width: 1280, height: 800 }, sw = false } = {}) {
+  const c = await browser.newContext({ viewport, serviceWorkers: sw ? 'allow' : 'block', acceptDownloads: true }); await c.grantPermissions(['microphone']);
+  const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); if (!sw) { await p.clock.install({ time: new Date(date) }); await p.clock.resume(); }
+  if (seed) await p.addInitScript(([k, v]) => { if (!localStorage.getItem(k)) localStorage.setItem(k, v); }, [KEY, seed]);
+  await p.goto(U); await p.waitForFunction(() => window.__app); return p;
+}
+const step = (p, kind, n = 0) => p.evaluate(([k, n]) => { const s = __app.state; s.day.tuned = true; s.day.idx = s.steps.map((x, i) => x.kind === k ? i : -1).filter(i => i >= 0)[n]; __app.go('practice'); }, [kind, n]);
+const quietMic = async p => { await p.evaluate(() => Audio2.Mic.start()); await p.evaluate(() => { Audio2.Mic._tick = () => {}; }); };
+// play notes (midi numbers) into the app as readings; resolves when the run's result shows
+const playRun = (p, o = {}) => p.evaluate(({ dur, bend }) => new Promise(res => {
+  const T = __app.paGuide.notes.map(n => n.tgt), cx = Audio2.getCtx(), t0 = cx.currentTime + 0.3; let prev = null;
+  const iv = setInterval(() => {
+    const now = cx.currentTime, x = now - t0, k = Math.floor(x / dur), w = x - k * dur; let m = null;
+    if (x >= 0 && k < T.length) { m = w < 0.012 ? null : T[k] + (bend && bend[k] ? bend[k] / 100 : 0); if (m != null && prev != null && Math.abs(m - prev) > 0.6) { prev = m; m = null; } else prev = m; }
+    __app.live.push({ t: now, midi: m, rms: m == null ? 0.0002 : 0.05, clarity: 0.95 });
+    const txt = document.querySelector('#pa-res').textContent; if (x > 1 && !/Note \d+ of|Start when/.test(txt)) { clearInterval(iv); res(txt); }
+  }, 16);
+}), { dur: 0.3, ...o });
+
+await test('data from an older version is brought up to date', async () => {
+  const p = await open(), r = await p.evaluate(() => { const s = __app.state; return { n: s.sessions.map(x => x.name), sat: s.sessions[1].days, total: s.steps.reduce((a, x) => a + x.min, 0), ramp: s.metro.ramp.step, prev: !!localStorage.getItem('practice-room.v2.prev') }; });
+  ok(r.n.join() === 'Full routine,Saturday' && r.sat[0] === 6 && r.total === 138 && r.ramp === 5 && r.prev, 'state', r); await p.context().close();
+});
+await test('the first screen sets up a routine, on tablet and phone', async () => {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 800 }]) {
+    const p = await open({ seed: null, viewport }); await p.click('[data-l=early]'); await p.click('#pp-t [data-v="60"]'); await p.click('#pp-ok'); await p.click('#tu-go');
+    for (const k of ['scales', 'fingers', 'sight', 'pieces', 'study', 'tone']) { await step(p, k); await p.waitForTimeout(80); }
+    await p.reload(); await p.waitForFunction(() => window.__app); ok(!(await p.$('#wl-p')), 'asked twice'); await p.context().close();
+  }
+});
+await test('piece notes: add, edit, remove, undo', async () => {
+  const p = await open(); await step(p, 'pieces'); await p.click('#nt-add'); await p.keyboard.type('Bars 24–32'); await p.keyboard.press('Enter'); await p.keyboard.type('half');
+  await p.evaluate(() => __app.render()); ok(await p.inputValue('.note-in') === 'half', 'draft lost'); await p.click('[data-x]');
+  await p.click('.notes [data-del]'); ok((await p.$$('.notes li')).length === 1, 'remove'); await p.click('.toast-act'); ok((await p.$$('.notes li')).length === 2, 'undo'); await p.context().close();
+});
+await test('a timed run is followed, graded, logged and (if asked) recorded', async () => {
+  const p = await open(); await p.evaluate(() => { const s = __app.state; s.day.coreAB = 'A'; s.day.checked = new Proxy({}, { get: () => true }); s.settings.keepClips = true; s.settings.signs = true; }); await step(p, 'scales'); await quietMic(p);
+  await p.click('#pa-go'); await p.waitForFunction(() => __app.paGuide); const txt = await playRun(p, { bend: { 4: 20 } }); ok(/Distinction|Merit/.test(txt) && /28 in tune · 1 a little off/.test(txt), 'result', txt);
+  ok((await p.$$eval('.roll-mark', e => e.map(x => x.textContent).join())) === '▲', 'sign'); await p.waitForTimeout(400);
+  const r = await p.evaluate(async () => { const log = await __app.db('log'), c = await __app.db('clips'); return { run: log.filter(x => x.kind === 'run').length, clip: c.length, size: c[0] && c[0].size, notes: c[0] && c[0].meta.result.notes.length }; }); ok(r.run === 1 && r.clip === 1 && r.size > 500 && r.notes === 29, 'stored', r);
+  await p.context().close();
+});
+await test('today’s drill comes from the worst trouble spot, and can be finished', async () => {
+  const p = await open(); await p.evaluate(() => { __app.state.settings.traceTuning = 'et'; }); await step(p, 'scalevar'); const d = await p.evaluate(() => __app.state.day.svDrill); ok(d.type === 'melodic' && d.land === 9, 'drill', d); await quietMic(p); await p.click('[data-st=drill]');
+  ok(await p.evaluate(() => new Promise(res => { const cx = Audio2.getCtx(), t0 = cx.currentTime; let i0 = -2, since = 0; const iv = setInterval(() => { const now = cx.currentTime, els = [...document.querySelectorAll('#sc-score .abcjs-note')], i = els.findIndex(e => e.classList.contains('pa-cur')); if (i !== i0) { i0 = i; since = now; } const e = Audio2.Mic.expect, m = i >= 0 && now - since > 0.2 && e ? e[0] : null; __app.live.push({ t: now, midi: m, rms: m ? 0.05 : 0.0002, clarity: 0.95 }); if (__app.state.day.svDrill.done.drill || now - t0 > 25) { clearInterval(iv); res(!!__app.state.day.svDrill.done.drill); } }, 16); })), 'not completed'); await p.context().close();
+});
+await test('vibrato and finger work take turns; Saturday takes none', async () => {
+  let seed = V32, seq = ''; for (const d of [22, 23, 24, 25, 26, 27, 28]) { const p = await open({ date: `2026-12-${d}T15:00:00Z`, seed }); const o = await p.evaluate(() => { const s = __app.state; s.steps.forEach(x => { s.day.prog[x.id] = { el: 600, done: false }; }); return [s.day.plan === 'sat' ? '' : s.steps.find(x => /vibrato|fingers/.test(x.kind)).kind[0], JSON.stringify(s)]; }); seq += o[0]; seed = o[1]; await p.context().close(); }
+  ok(/^(vf)+$|^(fv)+$/.test(seq) && seq.length === 6, 'order', seq);
+});
+await test('backup and restore, with the long-term log', async () => {
+  const p = await open(); await p.evaluate(() => { __app.state.settings.keyOfWeek = 'A'; __app.go('settings'); document.querySelector('details').open = true; });
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#st-dl')]), txt = fs.readFileSync(await dl.path(), 'utf8'); ok(JSON.parse(txt).practiceRoom === 2, 'format');
+  const q = await open(); await q.evaluate(() => { __app.go('settings'); document.querySelector('details').open = true; }); await q.fill('#st-text', txt); await Promise.all([q.waitForNavigation(), q.click('#st-restore')]); await q.waitForFunction(() => window.__app); ok(await q.evaluate(() => __app.state.settings.keyOfWeek) === 'A', 'restored'); await p.context().close(); await q.context().close();
+});
+await test('damaged data is set aside, not wiped', async () => { const p = await open({ seed: '{"broken' }); ok(await p.evaluate(() => localStorage.getItem('practice-room.v2.damaged')) === '{"broken', 'copy'); await p.context().close(); });
+await test('guided recordings: record, retake, export', async () => {
+  const p = await open(); await p.evaluate(() => __app.go('record')); for (let i = 0; i < 2; i++) { await p.waitForSelector('.takes li'); if (i) await p.click('[data-open=silence]'); await p.click('#rc-go'); await p.waitForSelector('#rc-x'); await p.waitForTimeout(2400); await p.click('#rc-go'); await p.waitForSelector('[data-play]'); }
+  ok(await p.evaluate(async () => (await __app.db('clips')).length) === 1, 'retake replaces'); const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-part]')]), f = path.join(site, 'x.zip'); await dl.saveAs(f);
+  const list = execFileSync('python3', ['-c', 'import zipfile,sys,json;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;n=z.namelist();m=json.loads(z.read(n[1]));print(len(n),m["meta"]["take"],len(m["meta"]["frames"])>50)', f], { encoding: 'utf8' }).trim(); ok(list === '2 silence True', 'zip', list); await p.context().close();
+});
+await test('updates apply between practices, and can be undone', async () => {
+  const rel = v => execFileSync('node', [path.join(site, 'tools/release.mjs'), String(v)]); rel(101);
+  const p = await open({ sw: true }), ver = () => p.evaluate(() => navigator.serviceWorker.ready.then(() => __app.version)), settle = async v => { for (let i = 0; i < 60; i++) { try { if (await ver() === v) return; } catch (e) {} await p.waitForTimeout(100); } throw new Error('expected version ' + v + ', got ' + await ver()); };
+  await settle(101); await p.waitForTimeout(1200); rel(102); await p.reload(); await settle(102); await p.waitForTimeout(500);
+  const press = async id => { await p.evaluate(() => __app.go('settings')); await p.click(id); }; await press('#vr-back'); await p.click('#vr-back'); await settle(101); await press('#vr-new'); await settle(102);
+  await p.context().setOffline(true); await p.reload(); await settle(102); ok(await p.isVisible('#tb-menu'), 'offline'); await p.context().close();
+  execFileSync('node', [path.join(site, 'tools/release.mjs'), '35']);
+});
+await test('accessibility: no serious problems on any screen, and the keyboard works', async () => {
+  const axe = fs.readFileSync(path.join(root, 'node_modules/axe-core/axe.min.js'), 'utf8'), bad = {};
+  for (const theme of ['dark', 'light']) {
+    const p = await open(); await p.addScriptTag({ content: axe }); await p.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
+    const scan = async n => { await p.waitForTimeout(150); const v = await p.evaluate(() => axe.run(document, { resultTypes: ['violations'] }).then(r => r.violations.filter(x => /serious|critical/.test(x.impact)).map(x => x.id + ' ' + x.nodes.slice(0, 2).map(q => q.target.join(' ') + ' ' + ((q.any[0] || {}).message || '').slice(0, 110)).join(' | ')))); if (v.length) bad[theme + ' ' + n] = v; };
+    for (const k of ['tone', 'fingers', 'scales', 'scalevar', 'pieces', 'sight', 'study']) { if (await p.evaluate(q => __app.state.steps.some(x => x.kind === q), k)) { await step(p, k); await scan(k); } }
+    for (const r of ['tuner', 'drone', 'metro', 'trace', 'scales', 'settings', 'edit', 'sessions', 'record']) { await p.evaluate(q => __app.go(q), r); await scan(r); }
+    await p.evaluate(() => __app.go('practice')); await p.focus('#tb-menu'); await p.keyboard.press('Enter'); await scan('menu'); ok(await p.evaluate(() => document.querySelector('#menu').contains(document.activeElement)), 'focus enters the menu'); await p.keyboard.press('Escape'); await p.waitForTimeout(50); ok(await p.evaluate(() => document.activeElement.id === 'tb-menu'), 'focus returns');
+    await p.context().close();
+  }
+  ok(!Object.keys(bad).length, 'axe', bad);
+});
+await browser.close(); server.close(); fs.rmSync(site, { recursive: true, force: true }); console.log(failed ? failed + ' failed' : 'all passed'); process.exit(failed ? 1 : 0);

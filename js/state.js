@@ -1,0 +1,234 @@
+/* Practice Room: Saved state: loading and saving it, bringing older data up to date, sessions, and the day's schedule. */
+'use strict';
+// if the saved data can't be read it's set aside (not overwritten), so it can still be rescued
+let loadTrouble = false;
+function load(k) {
+  let raw = null;
+  try { raw = localStorage.getItem(k); return JSON.parse(raw) || null; }
+  catch (e) { loadTrouble = true; try { if (raw) localStorage.setItem(k + '.damaged', raw); } catch (e2) {} return null; }
+}
+const savedRaw = (() => { try { return localStorage.getItem(KEY); } catch (e) { return null; } })();
+const saved = load(KEY), older = saved ? null : load(OLD_KEY);
+const FRESH = !saved && !older;   // nobody has used the app on this device yet
+const state = saved || migrate(older);
+// the first time a new version runs, keep a copy of the data as the old one left it
+if (saved && state.ver !== VERSION) { try { localStorage.setItem(KEY + '.prev', JSON.stringify({ to: VERSION, data: savedRaw })); } catch (e) {} }
+state.ver = VERSION;
+function migrate(o) {
+  const s = {};
+  if (!o) return s;
+  s.settings = o.settings; s.fing = o.fing; s.history = o.history;
+  if (o.steps) s.steps = o.steps.map(st => ({
+    id: st.id, name: st.name, min: st.min, note: st.note || '',
+    kind: st.rot === 'tone' ? 'tone' : st.preset === 'vibrato' ? 'vibrato' : st.rot === 'key' ? 'scales' : st.rot === 'kreutzer' ? 'study'
+      : st.tool === 'trace' ? 'pieces' : st.tool === 'drone' ? 'drone' : st.tool === 'metro' ? 'basic' : 'plain'
+  }));
+  return s;
+}
+state.settings = Object.assign({ aRef: 440, dayStart: 4, keyOfWeek: 'D', timbre: 'cello', droneVol: 0.6, droneMode: 'root5', droneHigh: false, traceTuning: 'just', aec: false, theme: 'dark', autoFull: true }, state.settings);
+state.metro = Object.assign({ beats: 4, sub: 1, accent: true, sound: true }, state.metro || {});
+state.play = Object.assign({ tempo: {}, target: {}, guide: false, last: null }, state.play || {});
+state.metro.ramp = Object.assign({ on: false, to: 160, step: 2, every: 4 }, state.metro.ramp);
+/* Sessions: named routines, each a list of steps, some picked automatically on certain weekdays ('days', by
+   Date.getDay()). state.day.plan is the id of the one in use today and state.steps is its steps.
+   Everything in this block brings data saved by earlier versions up to that shape. */
+if (FRESH) {
+  state.sessions = [{ id: 'main', name: 'My routine', days: [], steps: Presets.build('mid', 45).map(s => ({ id: uid(), ...s })) }];
+  state.mainSession = 'main'; state.needSetup = true;
+}
+if (!state.sessions) {
+if (!state.steps) state.steps = DEFAULT_STEPS.map(s => ({ id: uid(), note: '', ...s }));
+state.steps.forEach(s => { if (!KINDS[s.kind]) s.kind = 'plain'; });
+if (!state.sightV) { state.steps.forEach(s => { if (s.kind === 'basic' && /sight/i.test(s.name)) s.kind = 'sight'; }); state.sightV = 1; }
+if (!state.toneV) {   // tone step grows to 8 min (shapes, then 1 min of long bows per string); vibrato trace hidden by default
+  state.steps.forEach(st => { if (st.kind === 'tone' && st.min < 8) st.min = 8; });
+  state.steps.filter(st => st.kind === 'vibrato').forEach(st => { if (state.stepTools && state.stepTools[st.id]) delete state.stepTools[st.id].trace; });
+  state.toneV = 1;
+}
+if (!state.etudeV) {   // one 20-minute étude step instead of separate étude sections
+  const isEt = s => s.kind === 'study' || /[ée]tude|study|studies|[šs]ev[čc][íi]k|kreutzer|wohlfahrt|kayser|mazas|dont/i.test(s.name);
+  const i = state.steps.findIndex(isEt);
+  if (i >= 0) {
+    const keep = state.steps[i];
+    state.steps = state.steps.filter(s => s === keep || !isEt(s));
+    Object.assign(keep, { name: 'Études', min: 20, kind: 'study' });
+    if (state.day && state.day.idx != null) state.day.idx = Math.min(state.day.idx, state.steps.length - 1);
+  }
+  state.etudeV = 1;
+}
+// Two routines: the everyday one and a shorter one for Saturdays (lesson day). A Saturday step shares its id with the
+// everyday step of the same kind, so tools, tempos and the day's progress follow it if you switch routine mid-day.
+// state.steps is whichever routine today uses.
+const SAT_SCALES = ['major', 'harmonic', 'arpMajor', 'arpDom7'];
+function makeSat(main) {
+  return [['tone', 5, 'Long bows on each string, then a shape or two.'], ['vibrato', 5, ''], ['scales', 20, 'A shorter list today.'], ['sight', 5, ''], ['pieces', 25, 'One piece: whichever your lesson is on.']]
+    .map(([kind, min, note]) => {
+      const m = main.find(x => x.kind === kind);
+      return { id: m ? m.id : uid(), name: kind === 'pieces' ? 'Piece' : kind === 'scales' ? 'Scales and arpeggios' : m ? m.name : KINDS[kind].label, min, kind, note, ...(kind === 'scales' ? { scaleTypes: SAT_SCALES.slice() } : {}), ...(kind === 'pieces' ? { onePiece: true } : {}) };
+    });
+}
+if (!state.routine) state.routine = state.steps;
+delete state.steps;
+if (!state.satV) { state.satSteps = makeSat(state.routine); state.satOn = true; state.satV = 1; }
+// Finger work joins the routine alternating with vibrato: the two share an 'alt' group and each day uses one of them.
+if (!state.fwV) {
+  const vi = state.routine.findIndex(x => x.kind === 'vibrato');
+  if (vi >= 0 && !state.routine.some(x => x.kind === 'fingers')) { const v = state.routine[vi]; v.alt = 'vib'; state.routine.splice(vi + 1, 0, { id: uid(), name: 'Finger work', min: v.min, kind: 'fingers', note: '', alt: 'vib' }); }
+  state.fwV = 1;
+}
+// The scales hour reshaped: core scales 25 min (an A/B split of the list), the main piece moved up, scale variations
+// (20 min, a four-day rotation), sight-reading 10, études, then older pieces to finish.
+if (!state.svV) {
+  const R = state.routine, by = k => R.find(x => x.kind === k);
+  if (!by('scalevar')) {
+    const sc = by('scales'), pc = by('pieces'), sr = by('sight'), et = by('study');
+    if (sc) { sc.min = 25; sc.name = 'Core scales and arpeggios'; sc.split = true; }
+    if (pc) { pc.name = 'Main piece'; pc.min = 20; pc.onePiece = true; }
+    if (sr) sr.min = 10;
+    const sv = { id: uid(), name: 'Scale variations', min: 20, kind: 'scalevar', note: '' };
+    const old = { id: uid(), name: 'Older pieces', min: 20, kind: 'pieces', note: '', otherPieces: true };
+    const moved = [sc, pc, sr, et].filter(Boolean), before = sc ? R.slice(0, R.indexOf(sc)).filter(x => !moved.includes(x)) : [];
+    const rest = R.filter(x => !moved.includes(x) && !before.includes(x));
+    state.routine = [...before, sc, pc, sv, sr, et, ...rest, old].filter(Boolean);
+  }
+  state.svV = 1;
+}
+state.sessions = [{ id: 'main', name: 'Full routine', days: [], steps: state.routine }];
+if (state.satSteps && state.satSteps.length) state.sessions.push({ id: 'sat', name: 'Saturday', days: state.satOn === false ? [] : [6], steps: state.satSteps });
+state.mainSession = 'main';
+delete state.routine; delete state.satSteps; delete state.satOn;
+}
+state.sessions.forEach(x => { x.days = x.days || []; x.steps.forEach(s => { if (!KINDS[s.kind]) s.kind = 'plain'; }); });
+// piece lists became notes, kept per step: a step's old pieces become its first notes
+if (!state.pieceNotes) {
+  state.pieceNotes = {};
+  const ps = state.pieces || [], mi = clamp((state.ui && state.ui.onePiece) || 0, 0, Math.max(0, ps.length - 1));
+  const text = p => p.name + (p.focus ? ': ' + p.focus : '');
+  state.sessions.forEach(x => x.steps.forEach(s => {
+    if (s.kind !== 'pieces' || state.pieceNotes[s.id]) return;
+    const list = s.otherPieces ? ps.filter((_, i) => i !== mi) : s.onePiece ? ps.slice(mi, mi + 1) : ps;
+    state.pieceNotes[s.id] = list.map(p => ({ id: uid(), text: text(p) }));
+  }));
+  delete state.pieces;
+}
+state.fw = Object.assign({ next: 1, maxClean: null, opts: {}, log: [] }, state.fw);
+state.sv = Object.assign({ next: 0 }, state.sv);
+const SV_ORDER = ['3rds', '4ths', '3note', '6ths'];
+/* Daily variety. Vibrato/finger work alternate strictly; the core scales' Day A/B and the scale variation are picked
+   each day from what's left in their current round (both A and B every two practised days, all four variations
+   every four, no variation twice running, no core day three times running), choosing the combination whose pairings
+   (with each other and with vibrato or finger work) were seen longest ago. So the cycles never lock together.
+   A day's choices only count once you've practised that section (over a minute). */
+function schedCycles() { return { ab: ['A', 'B'], sv: SV_ORDER, fw: [1, 2, 3, 4] }; }
+function schedCands(sc, c, items) {
+  const r = sc.round[c] = sc.round[c] || [];
+  let rem = items.filter(x => !r.includes(x));
+  if (!rem.length) { sc.round[c] = []; rem = items.slice(); if (items.length > 2) rem = rem.filter(x => x !== sc.last[c]); }
+  if (items.length === 2 && sc.streak[c] >= 2) rem = rem.filter(x => x !== sc.last[c]);
+  return rem.length ? rem : items.slice();
+}
+function schedPick(sc, v) {
+  const C = schedCycles(), ca = schedCands(sc, 'ab', C.ab), cs = schedCands(sc, 'sv', C.sv), cf = v === 'fingers' ? schedCands(sc, 'fw', C.fw) : [null];
+  // natural order first (alternate, next in turn), so ties keep the familiar sequence
+  const nat = (items, last) => { const i = items.indexOf(last); return items.slice(i + 1).concat(items.slice(0, i + 1)); };
+  const oa = nat(C.ab, sc.last.ab).filter(x => ca.includes(x)), os = nat(C.sv, sc.last.sv).filter(x => cs.includes(x)), of = v === 'fingers' ? nat(C.fw, sc.last.fw).filter(x => cf.includes(x)) : [null];
+  const age = (f) => { for (let i = sc.hist.length - 1; i >= 0; i--) if (f(sc.hist[i])) return sc.hist.length - i; return 99; };
+  let best = null;
+  for (const ab of oa) for (const sv of os) for (const fw of of) {
+    let score = Math.min(age(h => h.v === v && h.ab === ab), 12) + Math.min(age(h => h.v === v && h.sv === sv), 12) + Math.min(age(h => h.ab === ab && h.sv === sv), 12);
+    if (fw != null) score += Math.min(age(h => h.fw === fw && h.sv === sv), 12) + Math.min(age(h => h.fw === fw && h.ab === ab), 12);
+    if (!best || score > best.score) best = { ab, sv, fw, score };
+  }
+  return best || { ab: oa[0] || 'A', sv: os[0] || SV_ORDER[0], fw: of[0] };
+}
+function schedState() { return (state.sched = Object.assign({ round: {}, last: {}, streak: {}, hist: [] }, state.sched)); }
+function schedPlan() {
+  const d = state.day, sc = schedState();
+  const vib = sess().steps.find(x => x.alt === 'vib' && d.alt && d.alt.vib === x.id), v = vib ? vib.kind : 'vibrato';
+  const pk = schedPick(sc, v);
+  d.svPat = pk.sv; d.coreAB = pk.ab; d.svSc = null; d.coreReview = null; if (pk.fw != null && !d.fwDrill) d.fwDrill = pk.fw;
+}
+function schedCommit(prev, did) {
+  const steps = (sessById(prev.plan) || mainSess()).steps, sc = schedState(), vib = steps.find(x => x.alt === 'vib' && prev.alt && prev.alt.vib === x.id), v = vib ? vib.kind : null;
+  const put = (c, x) => { if (x == null) return; (sc.round[c] = sc.round[c] || []).push(x); sc.streak[c] = sc.last[c] === x ? (sc.streak[c] || 1) + 1 : 1; sc.last[c] = x; };
+  const split = steps.some(x => x.kind === 'scales' && x.split);
+  const ab = prev.coreAB && split && did('scales') ? prev.coreAB : null, sv = prev.svPat && did('scalevar') ? prev.svPat : null, fw = v === 'fingers' && prev.fwDrill && did('fingers') ? prev.fwDrill : null;
+  put('ab', ab); put('sv', sv); put('fw', fw);
+  if (ab || sv || fw) { sc.hist.push({ v, ab, sv, fw }); sc.hist = sc.hist.slice(-40); }
+}
+const CORE_AB = { A: ['major', 'melodic', 'arpMajor', 'arpDom7'], B: ['harmonic', 'arpMinor', 'arpDim7'] };
+const sessById = id => state.sessions.find(x => x.id === id);
+const mainSess = () => sessById(state.mainSession) || state.sessions[0];
+const sess = () => (state.day && sessById(state.day.plan)) || mainSess();
+// steps for another session, sharing ids with the main one's steps of the same kind: a section's progress today, its
+// tools, tempos and notes then follow it when you switch session
+function adoptIds(steps) {
+  const pool = mainSess().steps.slice();
+  return steps.map(s => {
+    let i = pool.findIndex(x => x.kind === s.kind && x.name === s.name); if (i < 0) i = pool.findIndex(x => x.kind === s.kind);
+    return { ...s, id: i >= 0 ? pool.splice(i, 1)[0].id : uid() };
+  });
+}
+// which member of an alternating group is in today's routine
+function altPick(base, g) {
+  const ms = base.filter(x => x.alt === g); if (ms.length < 2) return ms[0] && ms[0].id;
+  const want = state.day && state.day.alt && state.day.alt[g];
+  return ms.some(x => x.id === want) ? want : ms[0].id;
+}
+const altGroups = base => [...new Set(base.filter(x => x.alt).map(x => x.alt))].filter(g => base.filter(x => x.alt === g).length > 1);
+// a new day (or a session not used yet today) takes the next member of each group after the one last practised
+function pickAlts() {
+  const d = state.day, steps = sess().steps; d.alt = d.alt || {}; state.altLast = state.altLast || {};
+  for (const g of altGroups(steps)) {
+    const ms = steps.filter(x => x.alt === g); if (ms.some(x => x.id === d.alt[g])) continue;
+    const last = ms.findIndex(x => x.id === state.altLast[g]);
+    // the first time, finger work goes first
+    d.alt[g] = last < 0 ? (ms.find(x => x.kind === 'fingers') || ms[0]).id : ms[(last + 1) % ms.length].id;
+  }
+}
+// swap today's member of a group, keeping your place
+function swapAlt(g) {
+  const d = state.day, cur = curStep(), was = d.running, base = sess().steps, ms = base.filter(x => x.alt === g);
+  pauseTimer();
+  const i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length];
+  d.alt = d.alt || {}; d.alt[g] = nx.id;
+  let j = cur ? state.steps.findIndex(x => x.id === cur.id) : -1;
+  if (j < 0 && cur && cur.alt === g) j = state.steps.findIndex(x => x.id === nx.id);
+  d.idx = j >= 0 ? j : Math.max(0, state.steps.findIndex(x => !prog(x.id).done));
+  if (was) startTimer();
+  save();
+}
+Object.defineProperty(state, 'steps', {
+  enumerable: false, configurable: true,
+  get() { const base = sess().steps; return base.some(x => x.alt) ? base.filter(x => !x.alt || altPick(base, x.alt) === x.id) : base; }
+});
+state.sight = Object.assign({ grade: 3, played: {} }, state.sight);
+state.sight.idx = Object.assign({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }, state.sight.idx);
+state.fing = Object.assign({ prefs: {}, ov: {} }, state.fing);
+state.history = state.history || [];
+state.tempo = state.tempo || {};
+state.stepTools = state.stepTools || {};
+state.droneNote = state.droneNote || {};
+state.scaleList = state.scaleList || DEFAULT_SCALE_LIST.map(x => ({ ...x }));
+if (!state.scaleListV) {   // switch to exam-style 7ths (dominant and diminished)
+  const order = DEFAULT_SCALE_LIST.map(x => x.type);
+  const by = Object.fromEntries(state.scaleList.map(x => [x.type, x]));
+  state.scaleList = order.map(t => Object.assign({ type: t, oct: 2 }, by[t] || {}, { on: (by[t] || DEFAULT_SCALE_LIST.find(x => x.type === t)).on }));
+  for (const x of state.scaleList) { if (x.type === 'arpDom7' || x.type === 'arpDim7') x.on = true; if (x.type === 'arpMaj7' || x.type === 'arpMin7') x.on = false; }
+  state.scaleListV = 2;
+}
+if (!state.rollV) { Object.values(state.scaleStats || {}).forEach(r => r.runs.forEach(x => { x.roll = null; })); state.rollV = 1; }   // earlier versions marked far too many rolls
+state.ui = Object.assign({ dockOpen: true, browse: { tonic: 'D', type: 'major', oct: 2 }, traceKey: { tonic: 'D', mode: 'major' } }, state.ui);
+let saveT = 0;
+function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 150); }
+let saveWarned = false;
+let saveNow = () => {
+  clearTimeout(saveT);
+  try { localStorage.setItem(KEY, JSON.stringify(state)); saveWarned = false; }
+  catch (e) { if (!saveWarned) { saveWarned = true; toast('Couldn’t save on this device: its storage is full or blocked.'); } }
+};
+window.addEventListener('pagehide', () => saveNow());
+A.setARef(state.settings.aRef);
+A.Mic.aec = state.settings.aec;
+function applyTheme() { document.documentElement.dataset.theme = state.settings.theme; }
+applyTheme();
