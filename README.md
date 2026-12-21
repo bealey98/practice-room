@@ -24,4 +24,6 @@ Plain scripts, loaded in the order listed in `index.html`; there is no build ste
 1. `npm install`, then `npm test` (lint, unit tests, and the app in a real browser). The same checks run on GitHub for every push.
 2. `node tools/release.mjs` before committing a release. It raises the version number and rebuilds `sw.js`, which holds a hash of every file; an update is only used if every file matches.
 
+To adjust the marking, export the marking data from the app (Settings, Recordings) and run `node tools/remark.mjs file.json`: it marks every saved run again and shows which grades would change.
+
 Cello samples: VSCO 2 Community Edition (CC0). Notation: abcjs (MIT).

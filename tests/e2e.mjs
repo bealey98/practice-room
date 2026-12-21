@@ -49,9 +49,22 @@ await test('piece notes: add, edit, remove, undo', async () => {
 await test('a timed run is followed, graded, logged and (if asked) recorded', async () => {
   const p = await open(); await p.evaluate(() => { const s = __app.state; s.day.coreAB = 'A'; s.day.checked = new Proxy({}, { get: () => true }); s.settings.keepClips = true; s.settings.signs = true; }); await step(p, 'scales'); await quietMic(p);
   await p.click('#pa-go'); await p.waitForFunction(() => __app.paGuide); const txt = await playRun(p, { bend: { 4: 20 } }); ok(/Distinction|Merit/.test(txt) && /28 in tune · 1 a little off/.test(txt), 'result', txt);
-  ok((await p.$$eval('.roll-mark', e => e.map(x => x.textContent).join())) === '▲', 'sign'); await p.waitForTimeout(400);
+  ok((await p.$$eval('.sign-mark', e => e.map(x => x.textContent).join())) === '▲', 'sign'); await p.waitForTimeout(400);
+  const md = await p.evaluate(() => __app.markingData()); ok(md.traces.length === 1 && md.traces[0].frames.m.length > 300 && md.traces[0].mark.grade && md.traces[0].targets.length === 29, 'marking data');
+  fs.writeFileSync(path.join(site, 'marking.json'), JSON.stringify(md)); const again = execFileSync('node', [path.join(root, 'tools/remark.mjs'), path.join(site, 'marking.json')], { encoding: 'utf8' }); ok(/1 runs? re-marked/.test(again) && /1 of 1 kept the same grade/.test(again), 're-mark', again);
   const r = await p.evaluate(async () => { const log = await __app.db('log'), c = await __app.db('clips'); return { run: log.filter(x => x.kind === 'run').length, clip: c.length, size: c[0] && c[0].size, notes: c[0] && c[0].meta.result.notes.length }; }); ok(r.run === 1 && r.clip === 1 && r.size > 500 && r.notes === 29, 'stored', r);
   await p.context().close();
+});
+await test('a Check run finishes, is compared with last time cold, and trouble spots name the step', async () => {
+  const p = await open(); const key = 'D|major|1|4';
+  await p.evaluate(k => { const s = __app.state; s.settings.traceTuning = 'et'; s.scaleList.find(x => x.type === 'major').oct = 1; s.day.coreAB = 'A'; s.cold = { [k]: [{ day: '2026-12-18', pct: 60, err: 14 }] };
+    // F♯ → G: always narrow; A → B: all over the place
+    s.scaleStats[k] = { runs: [0, 1, 2, 3, 4].map(r => ({ t: 1, kind: 'run', dev: Array.from({ length: 15 }, (_, i) => i === 3 ? -18 : i === 5 ? [25, -20, 22, -24, 18][r] : 0), settle: null, gap: null })) }; }, key);
+  await step(p, 'scales'); const texts = await p.evaluate(() => __app.spots()); ok(texts.some(t => /F♯ → G comes out too narrow, by about 18¢/.test(t)) && texts.some(t => /A → B varies: from 24¢ too low to 25¢ too high/.test(t)), 'spots', texts);
+  await quietMic(p); await p.click('#pa-go');
+  const txt = await p.evaluate(() => new Promise(res => { const cx = Audio2.getCtx(), t0 = cx.currentTime; let i0 = -1, since = 0; const iv = setInterval(() => { const now = cx.currentTime, i = [...document.querySelectorAll('#sc-score .abcjs-note')].findIndex(e => e.classList.contains('pa-cur')); if (i !== i0) { i0 = i; since = now; } const e = Audio2.Mic.expect, m = i >= 0 && now - since > 0.1 && e ? e[0] : null; __app.live.push({ t: now, midi: m, rms: m ? 0.05 : 0.0002, clarity: 0.95 }); const x = document.querySelector('#pa-res').textContent; if (/done/.test(x) || now - t0 > 40) { clearInterval(iv); res(x); } }, 16); }));
+  ok(/15 of 15/.test(txt) && /Cold: 100% in tune, 60% last time \(3 days ago\), your best yet/.test(txt), 'result', txt); await p.waitForTimeout(300);
+  const md = await p.evaluate(() => __app.markingData()); ok(md.traces.length === 1 && md.traces[0].kind === 'check' && md.traces[0].frames.t.length > 200, 'readings kept'); await p.context().close();
 });
 await test('today’s drill comes from the worst trouble spot, and can be finished', async () => {
   const p = await open(); await p.evaluate(() => { __app.state.settings.traceTuning = 'et'; }); await step(p, 'scalevar'); const d = await p.evaluate(() => __app.state.day.svDrill); ok(d.type === 'melodic' && d.land === 9, 'drill', d); await quietMic(p); await p.click('[data-st=drill]');

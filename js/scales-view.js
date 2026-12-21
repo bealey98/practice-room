@@ -16,14 +16,14 @@ function mountScalesStep(el, ctx, st) {
   const targetOf2 = it => P.target[tk(it)] || (it.pat ? Math.round((P.target[it.type] || base) * (it.pat === '3note' ? 2 / 3 : it.pat === '4ths' || it.pat === '6ths' ? 0.85 : 1)) : base);
   const npbOf = it => it.pat === '3note' ? 3 : it.pat ? 2 : S.TYPES[it.type].chord ? 1 : 2;   // arpeggios in crotchets, scales in quavers
   const stopRun = (keepMarks, keepLook) => {
-    clearTimeout(loopT); traceHush = false; stepTarget = null; el.classList.remove('running'); A.Mic.expect = null;
+    liveKeep = 60; clearTimeout(loopT); traceHush = false; stepTarget = null; el.classList.remove('running'); A.Mic.expect = null;
     if (!keepLook && paGuide) paGuide = null;
     if (!run) return;
     if (run.clip) { run.clip.drop(); run.clip = null; }
     cancelAnimationFrame(run.raf);
     if (run.timed && metroOwner === st.id) A.Metro.stop();
     const p = $('#p-metro'); if (p && p._redraw) p._redraw();
-    if (!keepMarks) { run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; }); $$('.roll-mark', el).forEach(x => x.remove()); }
+    if (!keepMarks) { run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; }); $$('.sign-mark', el).forEach(x => x.remove()); }
     run = null; A.Mic.expect = null;
   };
   cleanup.push(() => stopRun(true));
@@ -148,7 +148,8 @@ function mountScalesStep(el, ctx, st) {
     const fresh = () => idx.map(() => ({ land: null, settle: null, passed: false }));
     // firstLand: the first landing on each note this run, kept even if you go back and land it again (it's what's recorded)
     let firstLand = [], marks = fresh(), p = 0, arr = null, streak = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null;
-    run = { els, raf: 0, clip: cfg.kind === 'check' ? runClip() : null };
+    liveKeep = 300;
+    run = { els, raf: 0, t0: A.getCtx().currentTime, clip: cfg.kind === 'check' ? runClip() : null };
     el.classList.add('running'); traceHush = false; paGuide = null;   // these are for listening and adjusting: the trace stays fully on
     els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
     setGo(true);
@@ -177,12 +178,14 @@ function mountScalesStep(el, ctx, st) {
       const devs = D.notes.map(() => null), settle = D.notes.map(() => null);
       marks.forEach((m, q) => { devs[idx[q]] = firstLand[q] != null ? firstLand[q] : m.land; settle[idx[q]] = m.settle; });
       recordScaleRun(D.skey, 'check', devs, settle);
+      const cold = noteCold(D.skey, devs, idx.map(i => isOpen(D, i)));
       logEvent('check', { skey: D.skey, bow: D.bow || null, tol: TOL(), dev: devs.map(r1), settle: settle.map(r1) });
+      keepTrace('check', live.filter(d => d.t >= run.t0), idx.map((_, q) => tg(q)), { open: idx.map(i => isOpen(D, i)), thresh: A.Mic.thresh }, null, { skey: D.skey, bow: D.bow || null, dev: devs.map(r1) });
       if (run.clip) { run.clip.save({ kind: 'check', skey: D.skey, bow: D.bow || null, targets: idx.map((_, q) => +tg(q).toFixed(3)), open: idx.map(i => isOpen(D, i)), dev: devs.map(r1) }); run.clip = null; }
       state.day.checked[D.skey] = true;
       const fl = marks.map((m, q) => firstLand[q] != null ? firstLand[q] : m.land), first = fl.filter((v, q) => v != null && Math.abs(v) <= gate(q)).length;
       let slow = -1; marks.forEach((m, q) => { if (m.settle != null && (slow < 0 || m.settle > marks[slow].settle)) slow = q; });
-      const html = `Check run done: landed within ${TOL()}¢ first time on <b>${first} of ${N}</b> notes${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
+      const html = `Check run done: landed within ${TOL()}¢ first time on <b>${first} of ${N}</b> notes${cold}${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
       P.last = { key: D.skey, text: html }; save();
       stopRun(true); setGo(false, 'Play along'); res.innerHTML = html; announce(html); refreshSpots();
     };
@@ -255,6 +258,7 @@ function mountScalesStep(el, ctx, st) {
     const c = A.getCtx(), tgtBpm = targetOf2(it), npb = npbOf(it), uT = 60 / tgtBpm / npb, N = D.notes.length;
     const { info, J } = tuning(), lf = LF();
     const T = D.notes.map(n => targetOf(n.midi, info, J));
+    liveKeep = 300;
     run = { els: noteEls(), marks: [], raf: 0, clip: runClip() };
     run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
     el.classList.add('running'); traceHush = lf;
@@ -304,8 +308,8 @@ function mountScalesStep(el, ctx, st) {
       cancelAnimationFrame(run.raf);
       const first = onsets.find(x => x != null);
       const frames = live.filter(d => d.t >= first - 0.4 && d.t <= now);
-      const r2 = scoreScaleRun(frames, T, { npb, target: tgtBpm, open: D.notes.map((_, i) => isOpen(D, i)), rollMin: rollMin() });
-      if (r2.openDrift.length) state.openDrift = (state.openDrift || []).concat(r2.openDrift).slice(-40);
+      const how = { npb, target: tgtBpm, open: D.notes.map((_, i) => isOpen(D, i)), thresh: A.Mic.thresh }, r2 = scoreScaleRun(frames, T, how);
+      keepTrace('run', frames, T, how, r2, { skey: D.skey, bow: D.bow || null });
       run.marks = r2.notes.map(x => ({ k: x.dev == null ? 'none' : Math.abs(x.dev) > 50 ? 'bad' : devColor(x.dev), dev: x.dev }));
       run.marks.forEach((k, i) => { const x = run.els[i]; if (!x) return; x.classList.remove('pa-cur'); x.classList.add('pa-' + k.k); if (k.dev != null) x.style.color = devShade(Math.abs(k.dev) > 50 ? 99 : k.dev, pcol); });
       if (paGuide) {
@@ -313,24 +317,21 @@ function mountScalesStep(el, ctx, st) {
         paGuide.done = true; paGuide.data = frames; paGuide.end = Math.max(...paGuide.notes.map(n => n.t1));
       }
       const cnt = k => run.marks.filter(x => x.k === k).length;
-      // rolled notes: a small arrow under each, the way the pitch slid
-      const rolled = r2.notes.map((x, k) => x.roll ? k : -1).filter(k => k >= 0);
       // sharp and flat as signs too, for anyone who can't rely on the colours
-      if (state.settings.signs) r2.notes.forEach((x, k) => { if (!x.roll && x.dev != null && Math.abs(x.dev) >= 12.5) markRoll(run.els[k], 0, Math.abs(x.dev) > 50 ? '×' : x.dev > 0 ? '▲' : '▼'); });
-      rolled.forEach(k => markRoll(run.els[k], r2.notes[k].roll));
-      if (run.clip) { run.clip.save({ kind: 'run', skey: D.skey, bow: D.bow || null, target: tgtBpm, npb, targets: T.map(x => +x.toFixed(3)), open: D.notes.map((_, i) => isOpen(D, i)), result: { score: r2.score, grade: r2.grade, notes: r2.notes.map(x => ({ dev: r1(x.dev), roll: x.roll || 0, on: x.onset == null ? null : +(x.onset - run.clip.t0).toFixed(3) })) } }); run.clip = null; }
+      if (state.settings.signs) r2.notes.forEach((x, k) => { if (x.dev != null && Math.abs(x.dev) >= 12.5) markSign(run.els[k], Math.abs(x.dev) > 50 ? '×' : x.dev > 0 ? '▲' : '▼'); });
+      if (run.clip) { run.clip.save({ kind: 'run', skey: D.skey, bow: D.bow || null, target: tgtBpm, npb, targets: T.map(x => +x.toFixed(3)), open: D.notes.map((_, i) => isOpen(D, i)), result: { score: r2.score, grade: r2.grade, notes: r2.notes.map(x => ({ dev: r1(x.dev), set: r1(x.set), step: r1(x.step), on: x.onset == null ? null : +(x.onset - run.clip.t0).toFixed(3) })) } }); run.clip = null; }
       let html;
       if (r2.heard < N * 0.75) html = `Stopped after ${r2.heard} of ${N} notes. Play the whole scale to get a grade (or play a little louder if notes were missed).`;
       else {
-        recordScaleRun(D.skey, 'run', r2.notes.map(x => x.dev == null ? null : Math.abs(x.dev) > 50 && Math.abs(x.dev) < 1100 ? 99 * Math.sign(x.dev) : x.dev), null, r2.notes.map(x => x.gap), r2.notes.map(x => x.roll || 0));
-        logEvent('run', { skey: D.skey, bow: D.bow || null, score: r2.score, grade: r2.grade, pitch: r2.pitch, tone: r2.tone, even: r2.timing, bpm: r2.bpm, target: tgtBpm, dev: r2.notes.map(x => r1(x.dev)), gap: r2.notes.map(x => x.gap), roll: r2.notes.map(x => x.roll || 0), openDrift: r2.openDrift });
+        recordScaleRun(D.skey, 'run', r2.notes.map(x => x.dev == null ? null : Math.abs(x.dev) > 50 && Math.abs(x.dev) < 1100 ? 99 * Math.sign(x.dev) : x.dev), null, r2.notes.map(x => x.gap));
+        logEvent('run', { skey: D.skey, bow: D.bow || null, score: r2.score, grade: r2.grade, pitch: r2.pitch, tune: r2.tune, steps: r2.steps, tone: r2.tone, even: r2.timing, bpm: r2.bpm, target: tgtBpm, dev: r2.notes.map(x => r1(x.dev)), gap: r2.notes.map(x => x.gap), set: r2.notes.map(x => r1(x.set)), step: r2.notes.map(x => r1(x.step)), held: r2.held });
         const best = (state.day.best = state.day.best || {})[D.skey];
         const isBest = !best || r2.score > best.score || (r2.score === best.score && r2.bpm > best.bpm);
         if (isBest) state.day.best[D.skey] = { score: r2.score, grade: r2.grade, bpm: r2.bpm };
         const f = v => v == null ? '–' : v + '%';
         html = `<b class="gr ${r2.grade[0].toLowerCase()}">${r2.grade}</b> ${r2.score}%${r2.bpm ? ` · ♩ ${r2.bpm} <span class="muted">(target ${tgtBpm})</span>` : ''}${isBest && best ? ' · <b>new best today!</b>' : ''}
-          <br><span class="muted">Pitch ${f(r2.pitch)} · Tone ${f(r2.tone)} · Evenness ${f(r2.timing)}${r2.held ? ` · held back by ${r2.held}` : ''}</span>
-          <br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out${rolled.length ? ` · ${rolled.length} rolled (${rolled.slice(0, 3).map(k => noteName(D.notes[k])).join(', ')}${rolled.length > 3 ? '…' : ''}): land them, don’t slide` : ''}${r2.hold ? ` · held up going into ${noteName(D.notes[r2.hold.k])} (${r2.hold.ratio.toFixed(1)}× a note)` : ''}`;
+          <br><span class="muted">In tune ${f(r2.tune)} · Intervals ${f(r2.steps)} · Tone ${f(r2.tone)} · Evenness ${f(r2.timing)}${r2.held ? ` · held back by ${r2.held}` : ''}</span>
+          <br>${cnt('good')} in tune · ${cnt('warn')} a little off · ${cnt('bad')} out${r2.hold ? ` · held up going into ${noteName(D.notes[r2.hold.k])} (${r2.hold.ratio.toFixed(1)}× a note)` : ''}`;
         if (isBest) { const bb = $('#pa-best', el); if (bb) bb.innerHTML = bestHtml(state.day.best[D.skey]); }
         markPill(sc_i(), state.day.best[D.skey]);
       }

@@ -2,6 +2,7 @@
 'use strict';
 /* ================= trace ================= */
 const live = [];
+let liveKeep = 60;   // seconds of readings kept; longer during a scale run, so a slow one keeps its beginning
 let rec = null;
 // notes the scales play-along expects (times on the audio clock), drawn on the trace as targets
 let paGuide = null;
@@ -27,7 +28,7 @@ A.Mic.on(ev => {
   // two seconds of clear playing while the section's timer is paused resumes it (short gaps are allowed)
   const wall = Date.now(); if (wall - quiet.ev > 3000) quiet.heard = wall; quiet.ev = wall;   // mic just (re)started: the wait starts now
   if (m != null && ev.rms > A.Mic.thresh * 1.6) { quiet.heard = wall; if (!voiced.since || ev.t - voiced.last > 0.3) voiced.since = ev.t; voiced.last = ev.t; if (ev.t - voiced.since > 2 && state.day && !state.day.running) autoResume(); }
-  while (live.length && ev.t - live[0].t > 60) live.shift();   // a minute: long enough to look back over a whole run
+  while (live.length && ev.t - live[0].t > liveKeep) live.shift();   // a minute: long enough to look back over a whole run
   if (rec) rec.data.push({ t: ev.t - rec.start, midi: m });
 });
 function laneInfo(tonic, mode) {

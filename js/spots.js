@@ -6,12 +6,24 @@ const SHORT = { major: 'Major', harmonic: 'Harm. minor', melodic: 'Mel. minor', 
 /* ---- scale practice memory: how each note went in recent runs, to spot trouble ---- */
 const noteName = n => 'CDEFGAB'[n.li] + (n.acc > 0 ? '♯'.repeat(n.acc) : '♭'.repeat(-n.acc));
 const r1 = v => v == null ? null : Math.round(v * 10) / 10;
-function recordScaleRun(skey, kind, devs, settle, gaps, rolls) {
+function recordScaleRun(skey, kind, devs, settle, gaps) {
   const all = state.scaleStats = state.scaleStats || {};
   const r = all[skey] = all[skey] || { runs: [] };
-  r.runs.push({ t: Date.now(), kind, dev: devs.map(r1), settle: settle ? settle.map(r1) : null, gap: gaps ? gaps.map(v => v == null ? null : Math.round(v * 100) / 100) : null, roll: rolls && rolls.some(Boolean) ? rolls : null });
+  r.runs.push({ t: Date.now(), kind, dev: devs.map(r1), settle: settle ? settle.map(r1) : null, gap: gaps ? gaps.map(v => v == null ? null : Math.round(v * 100) / 100) : null });
   if (r.runs.length > 12) r.runs = r.runs.slice(-12);
   save();
+}
+/* Cold tracking: the first Check run of a scale each day is played before any warming up on it, often days after the
+   last one, so the share of notes landed first time shows what has been remembered. Kept per scale, one a day.
+   Returns a few words comparing it with last time. */
+function noteCold(skey, devs, open) {
+  const all = state.cold = state.cold || {}, list = all[skey] = all[skey] || [], heard = devs.filter((v, i) => v != null && !open[i]);
+  if (!heard.length || (list.length && list[list.length - 1].day === state.day.date)) return '';
+  const ok = heard.filter(v => Math.abs(v) <= 12).length, pct = Math.round(100 * ok / heard.length), last = list[list.length - 1], best = Math.max(0, ...list.map(x => x.pct));
+  list.push({ day: state.day.date, pct, err: r1(heard.reduce((a, v) => a + Math.min(60, Math.abs(v)), 0) / heard.length) }); if (list.length > 60) list.shift();
+  if (!last) return `. Cold, that’s ${pct}% of the fingered notes in tune`;
+  const ago = Math.round((new Date(state.day.date) - new Date(last.day)) / 864e5);
+  return `. Cold: ${pct}% in tune, ${last.pct}% last time (${ago === 1 ? 'yesterday' : ago + ' days ago'})${pct > best ? ', your best yet' : ''}`;
 }
 // A note is a trouble spot when it was off (more than 12¢, or a wrong note) in at least 3 of its last 5 runs and is
 // either off by over 12¢ on average or leans consistently one way by 8¢ or more; or when it took over 3 s to settle
@@ -24,13 +36,22 @@ function troubleSpots(D) {
   const mean = a => a.reduce((x, y) => x + y, 0) / Math.max(1, a.length);
   const vals = i => runs.map(r => r.dev[i]).filter(v => v != null);
   const lean = D.notes.map((_, i) => { const v = vals(i).filter(x => Math.abs(x) < 99); return v.length ? mean(v) : 0; });
+  // the step into each note over the same runs: how far from its true size it came out, on average (mean, + is up)
+  // and how much that varied (sd). It's this note's trouble if the step is out by 12¢ or more in 3 runs and the note
+  // before isn't the one that's further off.
+  const stepOf = i => {
+    if (!i || isOpen(D, i)) return null;
+    const e = runs.map(r => [r.dev[i - 1], r.dev[i]]).filter(([a, b]) => a != null && b != null && Math.abs(a) < 60 && Math.abs(b) < 60); if (e.length < 3) return null;
+    const x = e.map(([a, b]) => b - a), m = mean(x), sd = Math.sqrt(mean(x.map(q => (q - m) ** 2))), mine = mean(e.map(q => Math.abs(q[1]))) >= mean(e.map(q => Math.abs(q[0])));
+    return { mean: m, sd, lo: Math.min(...x), hi: Math.max(...x), n: x.length, bad: mine && x.filter(q => Math.abs(q) >= 12).length >= 3 };
+  };
   const prob = D.notes.map((_, i) => {
     const v = vals(i); if (v.length < 3 || isOpen(D, i)) return null;   // an open string that's out needs the tuner, not practice
     const off = v.filter(x => Math.abs(x) > TOL()).length, meanAbs = mean(v.map(x => Math.min(60, Math.abs(x))));
     const slow = runs.map(r => r.settle && r.settle[i]).filter(x => x != null && x > 3).length;
     const gs = runs.map(r => r.gap && r.gap[i]).filter(x => x != null), hes = gs.filter(x => x >= 1.6).length;
-    const rl = runs.map(r => r.roll && r.roll[i]).filter(Boolean), rolls = rl.length;
-    if ((off >= 3 && (meanAbs > TOL() || Math.abs(lean[i]) >= 8)) || slow >= 3 || hes >= 3 || rolls >= 3) return { off, of: v.length, meanAbs, slow, hes, hesOf: gs.length, rolls, rollUp: rl.filter(x => x > 0).length >= rl.length / 2 };
+    const st = stepOf(i);
+    if ((off >= 3 && (meanAbs > TOL() || Math.abs(lean[i]) >= 8)) || slow >= 3 || hes >= 3 || (st && st.bad)) return { off, of: v.length, meanAbs, slow, hes, hesOf: gs.length, st };
     return null;
   });
   const same = (j, k) => Math.sign(lean[j]) === Math.sign(lean[k]) && Math.abs(lean[j]) >= 5 && Math.abs(lean[j] - lean[k]) < 10;
@@ -41,7 +62,7 @@ function troubleSpots(D) {
       // in a variation the trouble is the leap into the note: underline the pair (or the 3-note group) it ends
       const g = D.pat === '3note' && D.groups ? D.groups.find(([x, y]) => i >= x && i <= y && i > x) || D.groups.find(([x, y]) => i >= x && i <= y) : null;
       const a = g ? g[0] : Math.max(0, i - 1), b = g ? g[1] : i;
-      spots.push({ a, b, s0: i, i, sev: p.meanAbs * p.off + p.slow * 10 + p.hes * 8 + (p.rolls || 0) * 8, p });
+      spots.push({ a, b, s0: i, i, sev: p.meanAbs * p.off + p.slow * 10 + p.hes * 8 + (p.st && p.st.bad ? Math.abs(p.st.mean) + p.st.sd : 0), p });
       return;
     }
     let s0 = i, e = i;
@@ -50,7 +71,7 @@ function troubleSpots(D) {
     while (e < n - 1 && same(e + 1, e)) e++;
     let a = Math.max(0, s0 - 1);
     if (e - a > 5) { a = Math.max(a, i - 3); e = Math.min(e, a + 5); }
-    spots.push({ a, b: e, s0, i, sev: p.meanAbs * p.off + p.slow * 10 + (p.rolls || 0) * 8, p });
+    spots.push({ a, b: e, s0, i, sev: p.meanAbs * p.off + p.slow * 10 + (p.st && p.st.bad ? Math.abs(p.st.mean) + p.st.sd : 0), p });
   });
   // merge overlapping phrases, keep the most severe description
   spots.sort((x, y) => x.a - y.a);
@@ -64,7 +85,9 @@ function troubleSpots(D) {
   return merged.filter(m => !hidden.includes(m.a + '-' + m.b)).sort((x, y) => y.sev - x.sev).slice(0, 2).map(m => {
     const t = m.top, ln = lean[t.s0], nm = noteName(D.notes[t.s0]);
     let text;
-    if (t.p.rolls >= 3 && t.p.rolls >= t.p.off) text = `You tend to roll onto ${noteName(D.notes[t.i])} (${t.p.rollUp ? 'sliding up' : 'sliding down'} after landing, in ${t.p.rolls} of the last ${runs.length} runs). Land it: from ${noteName(D.notes[Math.max(0, t.i - 1)])}, hear it first, then place the finger once.`;
+    const sp = t.p.st, up = t.i > 0 && D.notes[t.i].midi > D.notes[t.i - 1].midi, stepNm = t.i > 0 ? `${noteName(D.notes[t.i - 1])} → ${noteName(D.notes[t.i])}` : '';
+    if (sp && sp.bad && sp.sd >= 10 && sp.sd > Math.abs(sp.mean)) text = `${stepNm} varies: from ${Math.round(Math.abs(sp.lo))}¢ ${sp.lo < 0 ? 'too low' : 'too high'} to ${Math.round(Math.abs(sp.hi))}¢ ${sp.hi < 0 ? 'too low' : 'too high'} over ${sp.n} runs. The distance isn’t settled yet: hear ${noteName(D.notes[t.i])} before you place it.`;
+    else if (sp && sp.bad && Math.abs(sp.mean) >= 10 && sp.sd <= Math.abs(sp.mean)) text = `${stepNm} comes out ${(sp.mean > 0) === up ? 'too wide' : 'too narrow'}, by about ${Math.round(Math.abs(sp.mean))}¢ each time. Your hand has the wrong distance for it.`;
     else if (t.p.hes >= 3 && t.p.off < 3 && t.p.slow < 3) text = `You tend to hesitate going into ${noteName(D.notes[t.i])}: held up in ${t.p.hes} of the last ${t.p.hesOf} runs.`;
     else if (t.p.slow >= 3 && t.p.off < 3) text = `Slow to settle on ${noteName(D.notes[t.i])}: over 3 seconds in ${t.p.slow} of the last ${runs.length} Check runs.`;
     else if (Math.abs(ln) >= 8 && t.s0 < t.i + 1 && m.b > t.s0) text = `From ${nm} the notes lean ${ln > 0 ? 'sharp' : 'flat'} (about ${ln > 0 ? '+' : '−'}${Math.round(Math.abs(ln))}¢): the hand position set there is off. Off in ${t.p.off} of the last ${t.p.of} runs.`;
@@ -130,11 +153,11 @@ function drawSpots(box, D, spots, onPick) {
   });
 }
 
-// a small arrow under a note on the stave: the way its pitch rolled after landing
-function markRoll(noteEl, cents, sign) {
+// a small sign under a note on the stave
+function markSign(noteEl, sign) {
   if (!noteEl) return; const svg = noteEl.ownerSVGElement; if (!svg) return;
   const b = noteEl.getBBox(), t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
   t.setAttribute('x', b.x + b.width / 2); t.setAttribute('y', b.y + b.height + 14); t.setAttribute('text-anchor', 'middle');
-  t.setAttribute('class', 'roll-mark'); t.setAttribute('font-size', '13'); t.textContent = sign || (cents > 0 ? '↗' : '↘');
+  t.setAttribute('class', 'sign-mark'); t.setAttribute('font-size', '13'); t.textContent = sign;
   noteEl.parentNode.appendChild(t);
 }

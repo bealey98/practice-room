@@ -78,10 +78,10 @@ async function exportClips(clips, name) {
 /* ---- the recordings screen ---- */
 const mb = n => n < 1e6 ? Math.round(n / 1e3) + ' KB' : (n / 1e6).toFixed(1) + ' MB';
 function vRecord(c) {
-  let clips = [], cur = null, open = null, tick = 0, player = null;
+  let clips = [], nTraces = 0, cur = null, open = null, tick = 0, player = null;
   const stopPlay = () => { if (player) { player.pause(); URL.revokeObjectURL(player.src); player = null; } };
   cleanup.push(() => { clearInterval(tick); stopPlay(); if (cur) cur.drop(); });
-  const load = async () => { try { clips = await dbAll('clips'); } catch (e) { clips = []; } draw(); };
+  const load = async () => { try { clips = await dbAll('clips'); } catch (e) { clips = []; } try { nTraces = await traceDo('readonly', s => s.count()); } catch (e) {} draw(); };
   const draw = () => {
     if (!c.isConnected || route !== 'record') return;
     const have = Object.fromEntries(clips.filter(x => x.meta.take).map(x => [x.meta.take, x])), runs = clips.filter(x => !x.meta.take), parts = clipParts(clips);
@@ -91,12 +91,14 @@ function vRecord(c) {
       <ol class="takes">${TAKES.map((t, i) => { const h = have[t.id], on = open === t.id; return `<li class="panel ${on ? 'open' : ''}"><div class="row"><span class="n ${h ? 'ok' : ''}" aria-hidden="true">${h ? '✓' : i + 1}</span><button class="lk grow" data-open="${t.id}" aria-expanded="${on}">${t.name}${h ? `<span class="muted small"> · ${fmt(h.secs)}</span>` : ''}</button>${h ? `<button class="ghost small" data-play="${h.id}">Play</button>` : ''}</div>
         ${on ? `<p>${t.how}</p><div class="row"><button class="${cur ? 'on' : 'primary'}" id="rc-go">${cur ? 'Stop and keep' : h ? 'Record again' : 'Record'}</button>${cur ? '<button class="ghost" id="rc-x">Cancel</button><span id="rc-t" class="muted"></span>' : ''}</div>` : ''}</li>`; }).join('')}</ol>
       <div class="panel"><div class="row"><span class="grow">Keep recordings of my scale runs<div class="muted small">Adds the sound of each Check run and timed run, up to ${mb(CLIP_CAP)} in all; the oldest go first.</div></span><div class="seg-ctl" id="rc-keep"><button data-v="1" ${sel(state.settings.keepClips)}>On</button><button data-v="0" ${sel(!state.settings.keepClips)}>Off</button></div></div></div>
+      <div class="panel"><div class="row"><span class="grow">Marking data<div class="muted small">The pitch readings and marks of every scale run (numbers, not sound), always kept on this device${nTraces ? `: ${nTraces} run${nTraces > 1 ? 's' : ''} so far` : ''}. Export it to help set the grades.</div></span><button id="rc-mark">Export</button></div></div>
       <div class="panel"><div class="row"><span class="grow">${clips.length ? `${clips.length} recording${clips.length > 1 ? 's' : ''} · ${mb(clips.reduce((a, x) => a + x.size, 0))}${runs.length ? ` <span class="muted small">(${runs.length} scale run${runs.length > 1 ? 's' : ''})</span>` : ''}` : 'No recordings yet'}</span>
         ${parts.map((p, i) => `<button data-part="${i}">${parts.length > 1 ? `Export part ${i + 1}` : 'Export'}</button>`).join('')}${clips.length ? '<button class="ghost" id="rc-del">Delete all</button>' : ''}</div></div></div>`;
     $$('[data-open]', c).forEach(b => b.onclick = () => { if (cur) return; open = open === b.dataset.open ? '' : b.dataset.open; draw(); });
     $$('[data-play]', c).forEach(b => b.onclick = () => { const was = player && player.dataset.id === b.dataset.play; stopPlay(); if (was) return; player = new Audio(URL.createObjectURL(clips.find(x => x.id === +b.dataset.play).blob)); player.dataset.id = b.dataset.play; player.play().catch(() => toast('Playback failed')); });
     $('#rc-keep', c).onclick = e => { const b = e.target.closest('button'); if (!b) return; state.settings.keepClips = b.dataset.v === '1'; if (state.settings.keepClips) keepStorage(); save(); draw(); };
     $$('[data-part]', c).forEach(b => b.onclick = () => exportClips(parts[+b.dataset.part], `practice-room-recordings-${dayKey()}${parts.length > 1 ? '-' + (+b.dataset.part + 1) : ''}.zip`));
+    $('#rc-mark', c).onclick = async () => download(new Blob([JSON.stringify(await markingData())], { type: 'application/json' }), `practice-room-marking-${dayKey()}.json`);
     const del = $('#rc-del', c); if (del) del.onclick = async () => { if (!twoTap('clips', 'Tap again to delete every recording')) return; await dbDo('clips', 'readwrite', s => s.clear()).catch(() => {}); open = null; load(); };
     const g = $('#rc-go', c); if (!g) return;
     const x = $('#rc-x', c); if (x) x.onclick = () => { clearInterval(tick); cur.drop(); cur = null; draw(); };

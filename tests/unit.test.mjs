@@ -4,7 +4,7 @@ const ctx = vm.createContext({ console, Math, module: undefined }); ctx.window =
 const load = f => vm.runInContext(fs.readFileSync(new URL('../js/' + f, import.meta.url), 'utf8'), ctx, { filename: f });
 vm.runInContext('var Audio2 = { Mic: { thresh: 0.006 } }', ctx);
 ['scales.js', 'routines.js', 'core.js'].forEach(load);
-vm.runInContext('var state = { settings: {}, openDrift: [] };', ctx); load('score.js'); load('fingers.js');
+vm.runInContext('var state = { settings: {} };', ctx); load('score.js'); load('fingers.js');
 const run = code => vm.runInContext(code, ctx);
 
 test('every preset adds up to its length, and the main piece is never squeezed out', () => {
@@ -32,12 +32,23 @@ function play(cents, { dur = 0.45, lens } = {}) {
   T.forEach((m, k) => { const d = lens ? lens[k] : dur; for (; t < start + d; t += 1 / 60) { const w = t - start; fr.push({ t, midi: w < 0.012 ? null : m + cents(k, w) / 100, rms: 0.05, clarity: 0.95 }); } start += d; });
   return fr;
 }
+const clampW = x => Math.max(0, Math.min(1, x));
 const score = (fr, o = {}) => { ctx._f = fr; ctx._T = T; ctx._o = { npb: 2, target: 66, open, ...o }; return run('scoreScaleRun(_f, _T, _o)'); };
 test('a clean run is a distinction', () => { const r = score(play(() => 2)); assert.equal(r.grade, 'Distinction'); assert.equal(r.heard, T.length); });
 test('a brief octave slip changes nothing', () => { const r = score(play((k, w) => k === 3 && w > 0.1 && w < 0.14 ? 1200 : 0)); assert.ok(r.notes.every(n => Math.abs(n.dev) < 3)); });
 test('a semitone wrong is marked wrong and only there', () => { const r = score(play(k => k === 4 ? 100 : 0)); assert.ok(Math.abs(r.notes[4].dev - 100) < 5); assert.ok(r.notes.every((n, i) => i === 4 || Math.abs(n.dev) < 3)); });
-test('open strings are never marked as rolled, however much they drift', () => { for (const d of [12, 25, 45]) { const r = score(play((k, w) => open[k] ? d * (1 - Math.min(1, w / 0.32)) : 0)); assert.ok(r.notes.every(n => !n.roll)); assert.equal(r.openDrift.length, 3); } });
-test('vibrato is not a roll', () => { const r = score(play((k, w) => 20 * Math.sin(2 * Math.PI * 5.5 * w + k))); assert.ok(r.notes.every(n => !n.roll)); });
+test('steady sharpness keeps its intervals; lurching either side loses them', () => {
+  const same = score(play(() => 20), { open: [] }), alt = score(play(k => k % 2 ? 20 : -20), { open: [] });
+  assert.equal(same.tune, alt.tune); assert.equal(same.steps, 100); assert.ok(alt.steps <= 12, String(alt.steps)); assert.ok(same.pitch - alt.pitch >= 40);
+});
+test('one stray note is charged once, on the way in', () => { const r = score(play(k => k === 6 ? 25 : 0), { open: [] }); assert.ok(Math.abs(r.notes[6].step - 25) < 3); assert.ok(Math.abs(r.notes[7].step) < 3); });
+test('slow drift keeps its intervals but not its tuning', () => { const r = score(play(k => k * 4), { open: [] }); assert.ok(r.steps > 95); assert.ok(r.tune < 70); });
+test('playing sharp against an open string costs an interval', () => { const r = score(play(k => open[k] ? 0 : 20)); assert.ok(r.steps < 80); assert.equal(r.notes[4].step, null); assert.ok(Math.abs(r.notes[5].step - 20) < 3); });
+test('a note is marked where it lands: sliding into tune earns nothing and costs nothing more', () => {
+  const slid = score(play((k, w) => k === 5 ? -25 * (1 - clampW((w - 0.25) / 0.1)) : 0)), left = score(play(k => k === 5 ? -25 : 0));
+  assert.ok(Math.abs(slid.notes[5].dev - left.notes[5].dev) < 3); assert.equal(slid.score, left.score);
+});
+test('vibrato is heard as its centre', () => { const r = score(play((k, w) => 15 * Math.sin(2 * Math.PI * 5.5 * w + k))); assert.ok(r.tune > 70); });
 test('one long hesitation holds the grade back; steady slow playing keeps its evenness', () => {
   const r = score(play(() => 0, { lens: T.map((_, k) => k === 5 ? 1.5 : 0.45) })); assert.ok(r.timing < 75); assert.notEqual(r.grade, 'Distinction');
   assert.ok(score(play(() => 0, { dur: 0.6 })).timing > 95);

@@ -217,7 +217,9 @@ if (!state.scaleListV) {   // switch to exam-style 7ths (dominant and diminished
   for (const x of state.scaleList) { if (x.type === 'arpDom7' || x.type === 'arpDim7') x.on = true; if (x.type === 'arpMaj7' || x.type === 'arpMin7') x.on = false; }
   state.scaleListV = 2;
 }
-if (!state.rollV) { Object.values(state.scaleStats || {}).forEach(r => r.runs.forEach(x => { x.roll = null; })); state.rollV = 1; }   // earlier versions marked far too many rolls
+delete state.openDrift; delete state.rollV;   // left from marking rolls, which has gone
+// cold results already known from the last few Check runs
+if (!state.cold) { state.cold = {}; Object.entries(state.scaleStats || {}).forEach(([k, r]) => { const by = {}; r.runs.filter(x => x.kind === 'check').forEach(x => { const d = new Date(x.t - state.settings.dayStart * 3600e3), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, v = x.dev.filter(q => q != null); if (!by[day] && v.length) by[day] = { day, pct: Math.round(100 * v.filter(q => Math.abs(q) <= 12).length / v.length), err: Math.round(10 * v.reduce((a, q) => a + Math.min(60, Math.abs(q)), 0) / v.length) / 10 }; }); if (Object.keys(by).length) state.cold[k] = Object.values(by); }); }
 state.ui = Object.assign({ dockOpen: true, browse: { tonic: 'D', type: 'major', oct: 2 }, traceKey: { tonic: 'D', mode: 'major' } }, state.ui);
 let saveT = 0;
 function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 150); }
