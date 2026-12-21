@@ -302,6 +302,7 @@ if (!state.scaleListV) {   // switch to exam-style 7ths (dominant and diminished
   for (const x of state.scaleList) { if (x.type === 'arpDom7' || x.type === 'arpDim7') x.on = true; if (x.type === 'arpMaj7' || x.type === 'arpMin7') x.on = false; }
   state.scaleListV = 2;
 }
+if (!state.rollV) { Object.values(state.scaleStats || {}).forEach(r => r.runs.forEach(x => { x.roll = null; })); state.rollV = 1; }   // earlier versions marked far too many rolls
 state.ui = Object.assign({ dockOpen: true, browse: { tonic: 'D', type: 'major', oct: 2 }, traceKey: { tonic: 'D', mode: 'major' } }, state.ui);
 let saveT = 0;
 function save() { clearTimeout(saveT); saveT = setTimeout(saveNow, 150); }
@@ -1676,11 +1677,15 @@ function despike(frames) {
     return Math.abs(d.midi - m) > 0.6 ? { ...d, midi: null } : d;
   });
 }
+// is this note played on an open string (by the fingering shown)?
+const isOpen = (D, i) => { const x = D.chosen.result.states[i]; return !!x && x.f === 0; };
+// the bar for calling something a roll: half as much again as nearly all recent open strings drifted by (up to 35¢)
+function rollMin() { const a = (state.openDrift || []).slice().sort((x, y) => x - y); return a.length < 8 ? 18 : clamp(Math.round(a[Math.floor(a.length * 0.9)] * 1.5), 15, 35); }
 function scoreScaleRun(frames, T, o) {
   frames = despike(frames);
   const N = T.length, F = frames.length;
   const notes = T.map(() => ({ onset: null, end: null, dev: null, clar: null, db: null, gap: null, voiced: 0 }));
-  const res = { notes, heard: 0, pitch: null, timing: null, tone: null, score: 0, grade: 'Fail', held: null, bpm: null, hold: null };
+  const res = { notes, heard: 0, pitch: null, timing: null, tone: null, score: 0, grade: 'Fail', held: null, bpm: null, hold: null, openDrift: [] };
   if (F < 10) return res;
   const S = N + 2, back = new Uint8Array(F * S);
   let prev = new Float64Array(S).fill(1e9); prev[0] = 0;
@@ -1716,7 +1721,7 @@ function scoreScaleRun(frames, T, o) {
     if (w.length >= 2) { let dv = (med(w.map(d => d.midi)) - T[k]) * 100; if (Math.abs(dv - 1200) < 60) oct = 1200; else if (Math.abs(dv - 1902) < 60) oct = 1902; dv -= oct; n.dev = dv; res.heard++; }
     // Rolling: the pitch sliding one way after the note has landed. The finger going down (the first 80–100 ms,
     // however long the note) and the next finger getting ready (the last 60 ms) are left out, as are quiet readings and
-    // notes too short to tell from the mic's own blur. A roll is a move of 10¢ or more from the first few
+    // notes too short to tell from the mic's own blur. A roll is a move of 15¢ or more from the first few
     // readings (the landing) to the last third, in one direction (vibrato keeps turning back and doesn't count). A rolled note is
     // marked by the worse end: where it landed if it rolled into tune, where it ended if it drifted away.
     if (n.dev != null && dur > 0) {
@@ -1735,7 +1740,11 @@ function scoreScaleRun(frames, T, o) {
           else if (dir > 0) { if (x > hiV) hiV = x; else if (hiV - x >= 6) { turns++; dir = -1; loV = x; } }
           else { if (x < loV) loV = x; else if (x - loV >= 6) { turns++; dir = 1; hiV = x; } }
         }
-        if (Math.abs(drift) >= 10 && oneWay && turns <= 1) { n.roll = Math.round(drift); n.dev = Math.abs(early) >= Math.abs(late) ? early : late; }
+        // An open string has no finger to roll, so its drift is the bow's and the mic's doing: it's never marked, and it
+        // sets the bar for the fingered notes. A roll has to be well beyond that (15¢ at the least) and matter: one end
+        // of it outside the in-tune band.
+        if (o.open && o.open[k]) res.openDrift.push(Math.round(Math.abs(drift)));
+        else if (Math.abs(drift) >= (o.rollMin || 18) && Math.max(Math.abs(early), Math.abs(late)) > 12 && oneWay && turns <= 1) { n.roll = Math.round(drift); n.dev = Math.abs(early) >= Math.abs(late) ? early : late; }
       }
     }
     const snd = byNote[k].filter(d => d.rms > (A.Mic.thresh || 0.006));
@@ -1804,7 +1813,7 @@ function troubleSpots(D) {
   const vals = i => runs.map(r => r.dev[i]).filter(v => v != null);
   const lean = D.notes.map((_, i) => { const v = vals(i).filter(x => Math.abs(x) < 99); return v.length ? mean(v) : 0; });
   const prob = D.notes.map((_, i) => {
-    const v = vals(i); if (v.length < 3) return null;
+    const v = vals(i); if (v.length < 3 || isOpen(D, i)) return null;   // an open string that's out needs the tuner, not practice
     const off = v.filter(x => Math.abs(x) > TOL()).length, meanAbs = mean(v.map(x => Math.min(60, Math.abs(x))));
     const slow = runs.map(r => r.settle && r.settle[i]).filter(x => x != null && x > 3).length;
     const gs = runs.map(r => r.gap && r.gap[i]).filter(x => x != null), hes = gs.filter(x => x >= 1.6).length;
@@ -1866,7 +1875,7 @@ function pickDrill() {
     for (const sp of troubleSpots(D)) cands.push({ ...base, a: sp.a, b: sp.b, dep: sp.dep, land: sp.land, text: sp.text, sev: 1000 + sp.sev, spot: true });
     const runs = rec.runs.filter(r => r.dev.length === n).slice(-5); if (runs.length < 2) continue;
     let w = null;
-    for (let i = 1; i < n; i++) { const v = runs.map(r => r.dev[i]).filter(q => q != null); if (v.length < 2) continue; const m = v.reduce((a, q) => a + Math.min(60, Math.abs(q)), 0) / v.length; if (!w || m > w.m) w = { i, m }; }
+    for (let i = 1; i < n; i++) { if (isOpen(D, i)) continue; const v = runs.map(r => r.dev[i]).filter(q => q != null); if (v.length < 2) continue; const m = v.reduce((a, q) => a + Math.min(60, Math.abs(q)), 0) / v.length; if (!w || m > w.m) w = { i, m }; }
     if (w && w.m >= 8) cands.push({ ...base, a: w.i - 1, b: w.i, dep: w.i - 1, land: w.i, sev: w.m, text: `${noteName(D.notes[w.i])} has been the least accurate note here lately: about ${Math.round(w.m)}¢ out on average.` });
   }
   const last = state.sv.lastDrill, sc = c => (c.sev % 1000) * (last === c.skey + '@' + c.land ? 0.6 : 1) + (c.spot ? 1000 : 0);
@@ -2059,7 +2068,7 @@ function mountScalesStep(el, ctx, st) {
     if (!A.Mic.running && !(await startMic())) { toast('This needs the microphone'); return; }
     stopRun();
     const els = noteEls(), { info, J } = tuning(), col = colors();
-    const idx = cfg.idxs, N = idx.length, gate = q => cfg.kind === 'drill' && q === 0 ? 25 : TOL();
+    const idx = cfg.idxs, N = idx.length, gate = q => cfg.kind === 'drill' && q === 0 ? 25 : isOpen(D, idx[q]) ? 25 : TOL();
     const tg = q => targetOf(D.notes[idx[q]].midi, info, J);
     const fresh = () => idx.map(() => ({ land: null, settle: null, passed: false }));
     // firstLand: the first landing on each note this run, kept even if you go back and land it again (it's what's recorded)
@@ -2084,7 +2093,7 @@ function mountScalesStep(el, ctx, st) {
       // end of the notes
       if (cfg.kind === 'check') { finishCheck(); return; }
       rounds++;
-      const clean = cfg.kind === 'drill' ? marks[1].land != null && Math.abs(marks[1].land) <= TOL() : marks.every(m => m.land != null && Math.abs(m.land) <= TOL());
+      const clean = cfg.kind === 'drill' ? marks[1].land != null && Math.abs(marks[1].land) <= gate(1) : marks.every((m, q) => m.land != null && Math.abs(m.land) <= gate(q));
       streak = clean ? streak + 1 : 0;
       if (streak >= 3) { stageDone(cfg.kind); stopRun(true); setGo(false); res.innerHTML = `${label} done: three clean in a row ✓`; toast(`${label}: three clean in a row`); return; }
       say(`${clean ? 'Clean' : 'Not quite'} · ${streak} clean in a row (3 to finish)`);
@@ -2095,7 +2104,7 @@ function mountScalesStep(el, ctx, st) {
       marks.forEach((m, q) => { devs[idx[q]] = firstLand[q] != null ? firstLand[q] : m.land; settle[idx[q]] = m.settle; });
       recordScaleRun(D.skey, 'check', devs, settle);
       state.day.checked[D.skey] = true;
-      const fl = marks.map((m, q) => firstLand[q] != null ? firstLand[q] : m.land), heard = fl.filter(v => v != null), first = heard.filter(v => Math.abs(v) <= TOL()).length;
+      const fl = marks.map((m, q) => firstLand[q] != null ? firstLand[q] : m.land), heard = fl.filter(v => v != null), first = fl.filter((v, q) => v != null && Math.abs(v) <= gate(q)).length;
       let slow = -1; marks.forEach((m, q) => { if (m.settle != null && (slow < 0 || m.settle > marks[slow].settle)) slow = q; });
       const html = `Check run done: landed within ${TOL()}¢ first time on <b>${first} of ${N}</b> notes${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
       P.last = { key: D.skey, text: html }; save();
@@ -2120,7 +2129,8 @@ function mountScalesStep(el, ctx, st) {
       // a fresh landing
       if (arr && arr.land != null && !live.some(d => d.t > now - 0.15 && d.midi != null && Math.abs(d.midi - T) < 0.5)) arr = null;
       // moving on: landed in tune, then the last third of a second held in tune
-      const landedOff = arr && arr.land != null && Math.abs(arr.land) > gate(p);
+      // (an open string is wherever it's tuned: there's nothing to land or to play again)
+      const landedOff = arr && arr.land != null && !isOpen(D, idx[p]) && Math.abs(arr.land) > gate(p);
       if (arr && arr.land != null && !landedOff && recent.length >= 8) {
         const c = recent.map(d => (d.midi - T) * 100), inside = c.filter(v => Math.abs(v) <= gate(p)).length / c.length, med = c.slice().sort((a, b) => a - b)[c.length >> 1];
         if (inside >= 0.8 && Math.abs(med) <= gate(p)) {
@@ -2218,7 +2228,8 @@ function mountScalesStep(el, ctx, st) {
       cancelAnimationFrame(run.raf);
       const first = onsets.find(x => x != null);
       const frames = live.filter(d => d.t >= first - 0.4 && d.t <= now);
-      const r2 = scoreScaleRun(frames, T, { npb, target: tgtBpm });
+      const r2 = scoreScaleRun(frames, T, { npb, target: tgtBpm, open: D.notes.map((_, i) => isOpen(D, i)), rollMin: rollMin() });
+      if (r2.openDrift.length) state.openDrift = (state.openDrift || []).concat(r2.openDrift).slice(-40);
       run.marks = r2.notes.map(x => ({ k: x.dev == null ? 'none' : Math.abs(x.dev) > 50 ? 'bad' : devColor(x.dev), dev: x.dev }));
       run.marks.forEach((k, i) => { const x = run.els[i]; if (!x) return; x.classList.remove('pa-cur'); x.classList.add('pa-' + k.k); if (k.dev != null) x.style.color = devShade(Math.abs(k.dev) > 50 ? 99 : k.dev, pcol); });
       if (paGuide) {
