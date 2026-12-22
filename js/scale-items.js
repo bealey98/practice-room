@@ -23,6 +23,14 @@ function itemOf(x, key) {
   if (x.type === 'arpDim7') return { ...x, tonic, lanes: { tonic, mode: 'chromatic' }, label: 'Diminished 7th on ' + S.prettyName(tonic) };
   return { ...x, tonic, label: S.prettyName(tonic) + ' ' + typeLabel(x.type) };
 }
+// Scale variations keep their own octaves and starting note, apart from the main scales'
+const SV_TYPES = ['major', 'melodic', 'harmonic'];
+const svScale = type => state.sv.scales[type];
+// start them off from what the main scales have
+function seedSvScales() {
+  state.sv.scales = Object.fromEntries(SV_TYPES.map(t => { const m = state.scaleList.find(x => x.type === t) || {}; return [t, { oct: m.oct || 2, ...(m.start != null ? { start: m.start } : {}) }]; }));
+}
+if (!state.sv.scales) seedSvScales();
 function scaleItems() {
   const kow = state.settings.keyOfWeek;
   const key = S.bestSpelling(kow, false);
@@ -31,7 +39,7 @@ function scaleItems() {
   // scale variations: the major and a minor (melodic on days 1 and 3, harmonic on 2 and 4) in today's pattern
   if (st && st.kind === 'scalevar') {
     const pat = state.day.svPat || SV_ORDER[0], minor = pat === '3rds' || pat === '3note' ? 'melodic' : 'harmonic', V = S.VARIATIONS[pat];
-    const out = ['major', minor].map(t => { const it = itemOf(ref(t), key); return { ...it, pat, short: (t === 'major' ? 'Major ' : t === 'melodic' ? 'Mel. min ' : 'Harm. min ') + V.label.replace('Broken ', '').replace('3-note groups', 'groups of 3'), label: it.label + ', ' + V.label.toLowerCase() }; });
+    const out = ['major', minor].map(t => { const it = itemOf({ type: t, ...svScale(t) }, key); return { ...it, pat, short: (t === 'major' ? 'Major ' : t === 'melodic' ? 'Mel. min ' : 'Harm. min ') + V.label.replace('Broken ', '').replace('3-note groups', 'groups of 3'), label: it.label + ', ' + V.label.toLowerCase() }; });
     const dr = state.day.svDrill;
     if (dr) { const it = itemOf({ ...ref(dr.type), oct: dr.oct, start: dr.start }, key); out.unshift({ ...it, drill: dr, short: 'Drill: ' + (SHORT[dr.type] || typeLabel(dr.type)).toLowerCase(), label: 'From ' + it.label }); }
     return out;

@@ -150,6 +150,7 @@ function vWelcome(c) {
     state.mainSession = 'main';
     Object.assign(state.settings, { level, tol: L.tol, baseTarget: L.target });
     state.scaleList.forEach(x => { x.oct = x.type === 'chromatic' ? 1 : L.oct; x.on = L.scales.includes(x.type); });
+    seedSvScales();
     state.sight.grade = L.sight;
     delete state.needSetup;
     state.day = null; ensureDay(); saveNow(); go('practice');

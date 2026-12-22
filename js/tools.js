@@ -71,7 +71,7 @@ function mountDrone(el, o) {
   const draw = () => {
     const pc = o.get(), on = A.Drone.playing && droneOwner === o.key;
     el.innerHTML = `<button class="icon ghost more" aria-label="More drone options">${I.more}</button>
-      <div class="drone"><button class="dbtn ${on ? 'on' : ''}" aria-label="${on ? 'Stop drone' : 'Play drone'}">${PC_NAMES[pc]}</button>
+      <div class="drone"><button class="dbtn ${on ? 'on' : ''}" aria-label="${on ? 'Stop drone' : 'Play drone'}">${o.name ? esc(o.name()) : PC_NAMES[pc]}</button>
       <div class="grow"><div class="lbl">${on ? 'Drone playing' : 'Drone off'}${o.fixedLabel ? ' · ' + o.fixedLabel : ''}</div>
       <div class="seg-ctl" data-k="droneMode">${[['root', 'Root'], ['root5', '+ 5th'], ['root8', '+ octave']].map(([v, l]) => `<button data-v="${v}" ${sel(s.droneMode === v)}>${l}</button>`).join('')}</div></div></div>
       ${adv ? `<div class="adv" style="margin-top:12px">${o.set ? `<div><div class="lbl">Note</div><div class="notes12">${PC_NAMES.map((n, i) => `<button data-pc="${i}" ${sel(i === pc)}>${n}</button>`).join('')}</div></div>` : ''}

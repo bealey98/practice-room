@@ -70,6 +70,22 @@ await test('today’s drill comes from the worst trouble spot, and can be finish
   const p = await open(); await p.evaluate(() => { __app.state.settings.traceTuning = 'et'; }); await step(p, 'scalevar'); const d = await p.evaluate(() => __app.state.day.svDrill); ok(d.type === 'melodic' && d.land === 9, 'drill', d); await quietMic(p); await p.click('[data-st=drill]');
   ok(await p.evaluate(() => new Promise(res => { const cx = Audio2.getCtx(), t0 = cx.currentTime; let i0 = -2, since = 0; const iv = setInterval(() => { const now = cx.currentTime, els = [...document.querySelectorAll('#sc-score .abcjs-note')], i = els.findIndex(e => e.classList.contains('pa-cur')); if (i !== i0) { i0 = i; since = now; } const e = Audio2.Mic.expect, m = i >= 0 && now - since > 0.2 && e ? e[0] : null; __app.live.push({ t: now, midi: m, rms: m ? 0.05 : 0.0002, clarity: 0.95 }); if (__app.state.day.svDrill.done.drill || now - t0 > 25) { clearInterval(iv); res(!!__app.state.day.svDrill.done.drill); } }, 16); })), 'not completed'); await p.context().close();
 });
+await test('the trace names notes as the scale does, in every key', async () => {
+  const p = await open(); await p.evaluate(() => { const s = __app.state; s.day.tuned = true; s.sessions[0].steps.forEach(x => { delete x.split; delete x.scaleTypes; }); s.scaleList.forEach(x => { x.on = true; }); }); await step(p, 'scales');
+  const r = await p.evaluate(() => { const s = __app.state, bad = [], seen = {}; let n = 0;
+    for (const k of ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'Db', 'Ab', 'Eb', 'Bb', 'F']) { s.settings.keyOfWeek = k; __app.scaleItems().forEach((it, i) => { if (it.type === 'chromatic') return;
+      s.day.scales.i = i; const L = window.practiceContext(s.steps[s.day.idx]).lanes(), name = window.laneInfo(L.tonic, L.mode, L.type).name;
+      __app.getScale(it.tonic, it.type, it.oct, it.start).notes.forEach(x => { n++; const w = 'CDEFGAB'[x.li] + (x.acc > 0 ? '♯'.repeat(x.acc) : '♭'.repeat(-x.acc)); if (name(((x.midi % 12) + 12) % 12) !== w) bad.push(`${it.label}: ${w} shown as ${name(x.midi % 12)}`); });
+      if (k === 'C' && it.type === 'arpDim7') seen.dim = name(6); if (k === 'G' && it.type === 'harmonic') seen.harm = name(6); }); }
+    return { n, bad: [...new Set(bad)].slice(0, 8), seen }; });
+  ok(r.n > 1500 && !r.bad.length && r.seen.dim === 'G♭' && r.seen.harm === 'F♯', 'names', r); await p.context().close();
+});
+await test('scale variations keep their own octaves', async () => {
+  const p = await open(), pick = async o => { await p.click('#m-scales .more'); await p.click(`[data-k=oct] [data-v="${o}"]`); }, title = () => p.innerText('.navrow b');
+  await p.evaluate(() => { __app.state.day.coreAB = 'A'; }); await step(p, 'scalevar'); await p.click('.check li:nth-child(2)'); ok(/2 oct/.test(await title()), 'start', await title()); await pick(1); ok(/1 oct/.test(await title()), 'changed', await title());
+  await step(p, 'scales'); ok(/2 oct/.test(await title()), 'main scale moved too', await title()); await pick(3); ok(/3 oct/.test(await title()), 'main', await title());
+  await step(p, 'scalevar'); ok(/1 oct/.test(await title()), 'variation moved too', await title()); await p.reload(); await p.waitForFunction(() => window.__app); ok(await p.evaluate(() => __app.state.sv.scales.major.oct) === 1, 'kept'); await p.context().close();
+});
 await test('vibrato and finger work take turns; Saturday takes none', async () => {
   let seed = V32, seq = ''; for (const d of [22, 23, 24, 25, 26, 27, 28]) { const p = await open({ date: `2026-12-${d}T15:00:00Z`, seed }); const o = await p.evaluate(() => { const s = __app.state; s.steps.forEach(x => { s.day.prog[x.id] = { el: 600, done: false }; }); return [s.day.plan === 'sat' ? '' : s.steps.find(x => /vibrato|fingers/.test(x.kind)).kind[0], JSON.stringify(s)]; }); seq += o[0]; seed = o[1]; await p.context().close(); }
   ok(/^(vf)+$|^(fv)+$/.test(seq) && seq.length === 6, 'order', seq);

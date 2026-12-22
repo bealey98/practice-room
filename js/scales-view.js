@@ -55,7 +55,7 @@ function mountScalesStep(el, ctx, st) {
     refreshSpots();
     $('.more', el).onclick = () => { opts = !opts; draw(); };
     if (opts) {
-      bindScaleOptions(el, D, (k, v) => { const ref = state.scaleList.find(x => x.type === it.type); if (k === 'oct') { ref.oct = v; delete ref.start; } if (k === 'start') ref.start = v; save(); draw(); });
+      bindScaleOptions(el, D, (k, v) => { const ref = it.pat ? svScale(it.type) : state.scaleList.find(x => x.type === it.type); if (k === 'oct') { ref.oct = v; delete ref.start; } if (k === 'start') ref.start = v; save(); draw(); });
       $('#sc-list', el).onclick = drawEdit;
     }
     bindNav(items, sc, last);
@@ -130,7 +130,7 @@ function mountScalesStep(el, ctx, st) {
   const markPill = (i, b) => { const li = $$('.check li', el)[i]; if (!li) return; const old = $('.gb', li); if (old) old.remove(); li.insertAdjacentHTML('beforeend', pillBadge(b)); };
   const setGo = (on, label) => { const b = $('#pa-go', el); if (b && D.drill) { b.hidden = !on; return; } if (b) { b.innerHTML = on ? I.stop + ' Stop' : I.play + ' ' + (label || (state.day.checked[D.skey] ? 'Play along' : 'Check run')); b.classList.toggle('primary', !on); } const s2 = $('#pa-skip', el); if (s2) s2.hidden = on || !!state.day.checked[D.skey]; };
   const noteEls = () => { const e = $$('#sc-score .abcjs-note', el); return e.length === D.notes.length ? e : []; };
-  const tuning = () => { const L = ctx.lanes(); return { info: laneInfo(L.tonic, L.mode), J: tuneTable() }; };
+  const tuning = () => { const L = ctx.lanes(); return { info: laneInfo(L.tonic, L.mode, L.type), J: tuneTable() }; };
 
   /* Untimed runs: the Check run (whole scale), Step through (a phrase, looped) and the Landing drill (two notes).
      The highlighted note moves on once you've landed it within 12¢ (70–170 ms after arriving) and held it there

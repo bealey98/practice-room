@@ -31,13 +31,22 @@ A.Mic.on(ev => {
   while (live.length && ev.t - live[0].t > liveKeep) live.shift();   // a minute: long enough to look back over a whole run
   if (rec) rec.data.push({ t: ev.t - rec.start, midi: m });
 });
-function laneInfo(tonic, mode) {
-  const p = S.parseName(tonic), tpc = S.pcOf(p.li, p.acc);
-  const spell = {};
-  S.spellDegrees(tonic, mode === 'minor' ? S.TYPES.natural.asc : S.TYPES.major.asc).forEach(x => { spell[S.pcOf(x.li, x.acc)] = S.LETTERS[x.li] + (x.acc > 0 ? '♯'.repeat(x.acc) : '♭'.repeat(-x.acc)); });
-  const flats = S.keySignature(tonic, mode === 'minor').count < 0;
-  const name = pc => spell[pc] || (flats ? ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'] : ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'])[pc];
-  return { tpc, set: new Set(MODES[mode] || MODES.major), name };
+// The trace's lanes and what to call them. type: the scale being played, if there is one, so every note in it is named
+// as it's written on the stave (G♭ in a C diminished 7th, F♯ in G harmonic minor). Other notes follow the key.
+const spelled = x => S.LETTERS[x.li] + (x.acc > 0 ? '♯'.repeat(x.acc) : '♭'.repeat(-x.acc));
+const laneCache = {};
+function laneInfo(tonic, mode, type) {
+  if (type === 'chromatic') type = null;   // written with sharps up and flats down, so neither name is the only right one: follow the key
+  const id = [tonic, mode, type].join('|'); if (laneCache[id]) return laneCache[id];
+  const p = S.parseName(tonic), tpc = S.pcOf(p.li, p.acc), names = {}, add = list => list.forEach(x => { names[S.pcOf(x.li, x.acc)] = spelled(x); });
+  const own = type ? S.scaleNotes(tonic, type, 1, 4) : [];
+  // the key's own notes (in a minor key with the raised 6th and 7th), then the scale's, which win
+  if (mode === 'minor') { add(S.spellDegrees(tonic, S.TYPES.melodic.asc)); add(S.spellDegrees(tonic, S.TYPES.natural.asc)); }
+  else if (!(mode === 'chromatic' && type)) add(S.spellDegrees(tonic, S.TYPES.major.asc));
+  add(own);
+  const lean = own.reduce((a, x) => a + Math.sign(x.acc), 0), flats = lean ? lean < 0 : S.keySignature(tonic, mode === 'minor').count < 0;
+  const rest = flats ? ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'] : ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+  return (laneCache[id] = { tpc, set: new Set(MODES[mode] || MODES.major), name: pc => names[pc] || rest[pc] });
 }
 const targetOf = (m, info, T) => m + (T ? T[((m - info.tpc) % 12 + 12) % 12] / 100 : 0);
 function nearest(p, info, just) {
@@ -193,12 +202,12 @@ function mountTrace(el, o) {
       // zoomed view: one note, ±60 cents, with the metronome's beats as vertical lines
       const recent = data.filter(d => d.midi != null && d.t > tEnd - 1 && d.t <= tEnd);
       if (recent.length) vcenter = Math.round(recent.map(d => d.midi).sort((a, b) => a - b)[recent.length >> 1]);
-      const c0 = vcenter == null ? 69 : vcenter, span = 1.3;
+      const c0 = vcenter == null ? 69 : vcenter, span = 1.3, VL = o.lanes(), vName = laneInfo(VL.tonic, VL.mode, VL.type).name;
       const y = m => H / 2 - (m - c0) / span * H;
       for (const cents of [-60, -40, -20, 0, 20, 40, 60]) {
         const yy = y(c0 + cents / 100); g.strokeStyle = cents === 0 ? col.good : col.line; g.lineWidth = cents === 0 ? 2 : 1; g.setLineDash(cents === 0 ? [] : [3, 5]);
         g.beginPath(); g.moveTo(0, yy); g.lineTo(W - 56, yy); g.stroke(); g.setLineDash([]);
-        g.fillStyle = cents === 0 ? col.good : col.mute; g.fillText(cents === 0 ? PC_NAMES[((c0 % 12) + 12) % 12] : (cents > 0 ? '+' : '') + cents, W - 48, yy);
+        g.fillStyle = cents === 0 ? col.good : col.mute; g.fillText(cents === 0 ? vName(((c0 % 12) + 12) % 12) : (cents > 0 ? '+' : '') + cents, W - 48, yy);
       }
       for (const b of A.Metro.beatLog) {
         const bt = b.t - toff; if (bt < tStart || bt > tEnd + 0.01) continue;
@@ -232,7 +241,7 @@ function mountTrace(el, o) {
       }
       return;
     }
-    const L = o.lanes(), info = laneInfo(L.tonic, L.mode), J = tuneTable();
+    const L = o.lanes(), info = laneInfo(L.tonic, L.mode, L.type), J = tuneTable();
     let span = H < 260 ? 7 : H < 360 ? 9 : 13;
     if (G) {   // follow the music: centre on the notes due around now
       const near = G.notes.filter(n => n.t1 + lag > now - 0.6 && n.t0 + lag < now + 1.2);

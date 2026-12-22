@@ -65,8 +65,12 @@ function practiceContext(st) {
   const pcOfName = t => { const p = S.parseName(t); return S.pcOf(p.li, p.acc); };
   if (st.kind === 'scales' || st.kind === 'scalevar') {
     return {
-      drone: { key: st.id, get: () => { const i = currentScaleItem(); return pcOfName(i ? (i.lanes ? i.lanes.tonic : i.tonic) : state.settings.keyOfWeek); }, set: null, fixedLabel: 'follows the scale' },
-      lanes: () => { const i = currentScaleItem(); return i ? (i.lanes || { tonic: i.tonic, mode: i.type === 'chromatic' ? 'chromatic' : S.TYPES[i.type].minor ? 'minor' : 'major' }) : { tonic: state.settings.keyOfWeek, mode: 'major' }; }
+      drone: { key: st.id, get: () => { const i = currentScaleItem(); return pcOfName(i ? (i.lanes ? i.lanes.tonic : i.tonic) : state.settings.keyOfWeek); }, set: null, name: () => { const i = currentScaleItem(); return S.prettyName(i ? (i.lanes ? i.lanes.tonic : i.tonic) : state.settings.keyOfWeek); }, fixedLabel: 'follows the scale' },
+      lanes: () => {
+        const i = currentScaleItem(); if (!i) return { tonic: state.settings.keyOfWeek, mode: 'major' };
+        // a dominant 7th is measured in, and all of its notes belong to, its home key
+        return i.lanes && i.type === 'arpDom7' ? i.lanes : { ...(i.lanes || { tonic: i.tonic, mode: i.type === 'chromatic' ? 'chromatic' : S.TYPES[i.type].minor ? 'minor' : 'major' }), type: i.type };
+      }
     };
   }
   // in real music accidentals turn up all the time, so the trace aims at the nearest semitone (the key only sets
