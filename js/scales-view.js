@@ -163,8 +163,11 @@ function mountScalesStep(el, ctx, st) {
       const bk = $('#st-back', res); if (bk) bk.onclick = () => { p = +bk.dataset.q; clearFrom(p); setCur(); };
       const sk = $('#st-skip', res); if (sk) sk.onclick = () => { marks[p] = { land: arr && arr.land, settle: null, passed: true }; next(); };
     };
+    // the same note written again straight after (the top of a variation) is passed along with it
+    const again = q => q > 0 && idx[q] === idx[q - 1] + 1 && D.notes[idx[q]].midi === D.notes[idx[q - 1]].midi;
     const next = () => {
       p++;
+      while (p < N && again(p)) { marks[p] = { ...marks[p - 1] }; firstLand[p] = firstLand[p - 1]; const e = els[idx[p]]; if (e && marks[p].land != null) e.style.color = devShade(marks[p].land, col); p++; }
       if (p < N) { setCur(); return; }
       // end of the notes
       if (cfg.kind === 'check') { finishCheck(); return; }
@@ -178,14 +181,14 @@ function mountScalesStep(el, ctx, st) {
       const devs = D.notes.map(() => null), settle = D.notes.map(() => null);
       marks.forEach((m, q) => { devs[idx[q]] = firstLand[q] != null ? firstLand[q] : m.land; settle[idx[q]] = m.settle; });
       recordScaleRun(D.skey, 'check', devs, settle);
-      const cold = noteCold(D.skey, devs, idx.map(i => isOpen(D, i)));
+      const cold = noteCold(D.skey, devs, idx.map((i, q) => isOpen(D, i) || again(q)));
       logEvent('check', { skey: D.skey, bow: D.bow || null, tol: TOL(), dev: devs.map(r1), settle: settle.map(r1) });
       keepTrace('check', live.filter(d => d.t >= run.t0), idx.map((_, q) => tg(q)), { open: idx.map(i => isOpen(D, i)), thresh: A.Mic.thresh }, null, { skey: D.skey, bow: D.bow || null, dev: devs.map(r1) });
       if (run.clip) { run.clip.save({ kind: 'check', skey: D.skey, bow: D.bow || null, targets: idx.map((_, q) => +tg(q).toFixed(3)), open: idx.map(i => isOpen(D, i)), dev: devs.map(r1) }); run.clip = null; }
       state.day.checked[D.skey] = true;
-      const fl = marks.map((m, q) => firstLand[q] != null ? firstLand[q] : m.land), first = fl.filter((v, q) => v != null && Math.abs(v) <= gate(q)).length;
+      const fl = marks.map((m, q) => firstLand[q] != null ? firstLand[q] : m.land), first = fl.filter((v, q) => v != null && !again(q) && Math.abs(v) <= gate(q)).length, count = idx.filter((_, q) => !again(q)).length;
       let slow = -1; marks.forEach((m, q) => { if (m.settle != null && (slow < 0 || m.settle > marks[slow].settle)) slow = q; });
-      const html = `Check run done: landed within ${TOL()}¢ first time on <b>${first} of ${N}</b> notes${cold}${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
+      const html = `Check run done: landed within ${TOL()}¢ first time on <b>${first} of ${count}</b> notes${cold}${slow >= 0 && marks[slow].settle > 1.5 ? ` · slowest to settle: ${noteName(D.notes[idx[slow]])} (${marks[slow].settle.toFixed(1)} s)` : ''}.`;
       P.last = { key: D.skey, text: html }; save();
       stopRun(true); setGo(false, 'Play along'); res.innerHTML = html; announce(html); refreshSpots();
     };
@@ -271,8 +274,10 @@ function mountScalesStep(el, ctx, st) {
     // moving on needs a settled reading of the next note: three quarters of the last 0.1 s within 50¢ of it (a stray frame,
     // an octave slip or a slide passing through it doesn't count). Skipping to the note after (one missed) needs
     // 0.3 s of it, and never happens when that note is the pitch you're already on (the turn at the top of an arpeggio).
-    const holds = (k, secs, need, now) => { const w = live.filter(d => d.t > now - secs && d.midi != null); if (w.length < (secs > 0.2 ? 10 : 4)) return null; const ok = w.filter(d => Math.abs(d.midi - T[k]) < 0.5); return ok.length / w.length >= need ? ok[0].t : null; };
-    const onsets = Array(N).fill(null);
+    // (the same note written twice or more in a row is followed as one: see stretches())
+    const seq = stretches(T), G = seq.length, TG = seq.map(q => T[q.k]), len = D.notes.map(n => n.len || 1), units = seq.map(q => { let u = 0; for (let i = 0; i < q.n; i++) u += len[q.k + i]; return u; });
+    const holds = (k, secs, need, now) => { const w = live.filter(d => d.t > now - secs && d.midi != null); if (w.length < (secs > 0.2 ? 10 : 4)) return null; const ok = w.filter(d => Math.abs(d.midi - TG[k]) < 0.5); return ok.length / w.length >= need ? ok[0].t : null; };
+    const onsets = Array(G).fill(null);
     let fp = -1, curEl = null, lastHeard = 0, shownFp = -1;
     const loop = () => {
       if (!run) return;
@@ -281,44 +286,47 @@ function mountScalesStep(el, ctx, st) {
       const rr = live.filter(d => d.t > now - 0.07 && d.midi != null), r = rr.map(d => d.midi).sort((a, b) => a - b);
       if (r.length) lastHeard = now;
       // follow: the note you're on moves when you've arrived at the next written note (or the one after, if one was missed)
-      if (fp + 1 < N) { let at = holds(fp + 1, 0.1, 0.75, now); if (at != null) { onsets[fp + 1] = at; fp++; } else if (fp + 2 < N && (fp < 0 || Math.abs(T[fp + 2] - T[fp]) > 0.5) && (at = holds(fp + 2, 0.3, 0.85, now)) != null) { onsets[fp + 2] = at; fp += 2; } }
-      A.Mic.expect = [0, 1, 2].map(j => D.notes[Math.min(N - 1, Math.max(0, fp) + j)].midi);
-      const e = fp >= 0 ? run.els[fp] : run.els[0];
+      if (fp + 1 < G) { let at = holds(fp + 1, 0.1, 0.75, now); if (at != null) { onsets[fp + 1] = at; fp++; } else if (fp + 2 < G && (fp < 0 || Math.abs(TG[fp + 2] - TG[fp]) > 0.5) && (at = holds(fp + 2, 0.3, 0.85, now)) != null) { onsets[fp + 2] = at; fp += 2; } }
+      A.Mic.expect = [0, 1, 2].map(j => D.notes[seq[Math.min(G - 1, Math.max(0, fp) + j)].k].midi);
+      // the written note you're on: within a repeated one, by time
+      let cur = -1; if (fp >= 0) { const q = seq[fp]; let t = now - onsets[fp]; cur = q.k; while (cur < q.k + q.n - 1 && t > len[cur] * uT) { t -= len[cur] * uT; cur++; } }
+      const e = run.els[Math.max(0, cur)];
       if (e !== curEl) { if (curEl) curEl.classList.remove('pa-cur'); if (e) e.classList.add('pa-cur'); curEl = e; }
-      if (fp !== shownFp) { shownFp = fp; if (fp >= 0) res.textContent = `Note ${fp + 1} of ${N}`; }
+      if (cur !== shownFp) { shownFp = cur; if (cur >= 0) res.textContent = `Note ${cur + 1} of ${N}`; }
       // the trace's target notes: waiting just ahead until you start, then spaced at the target speed from where you are
       if (paGuide) {
-        const base = fp >= 0 ? onsets[fp] - lag : now - lag + 0.4, from = Math.max(0, fp);
-        paGuide.notes.forEach((n, k) => {
-          if (k < fp) { n.t0 = onsets[k] - lag; n.t1 = (onsets[k + 1] != null ? onsets[k + 1] : onsets[k] + uT) - lag; }
-          else if (k === fp) { n.t0 = onsets[k] - lag; n.t1 = Math.max(now - lag, n.t0 + uT); }
-          else { n.t0 = (k === fp + 1 && fp >= 0 ? Math.max(now - lag, base + uT) : base + (k - from) * uT); n.t1 = n.t0 + (k === N - 1 ? 2 * uT * npb : uT); }
+        const from = Math.max(0, fp); let ahead = fp >= 0 ? onsets[fp] - lag : now - lag + 0.4;
+        seq.forEach((q, j) => {
+          let a, b; const long = units[j] * uT;
+          if (j < fp) { b = onsets[j + 1] != null ? onsets[j + 1] - lag : null; a = onsets[j] != null ? onsets[j] - lag : (b != null ? b - uT : 0); if (b == null) b = a + long; }
+          else { a = j === fp + 1 && fp >= 0 ? Math.max(now - lag, ahead) : ahead; b = a + (j === G - 1 && units[j] === 1 ? 2 * uT * npb : long); if (j === fp) b = Math.max(now - lag, b); ahead = (j === from ? a : ahead) + long; }
+          let t = a; for (let i = 0; i < q.n; i++) { const n = paGuide.notes[q.k + i]; n.t0 = t; t += (b - a) * len[q.k + i] / units[j]; n.t1 = t; }
         });
         paGuide.end = paGuide.notes[N - 1].t1 + 1;
       }
       if (fp < 0) { if (now - begun > 30) { stopRun(); setGo(false); res.textContent = 'Didn’t hear the first note. Press Play along to try again.'; } return; }
       // finished: the last note has sounded and stopped, or a silence after running out, or far too long
-      const expEnd = onsets[0] + (N - 1) * uT + 2 * uT * npb;
-      const lastDone = fp === N - 1 && now - onsets[N - 1] > 0.6 && now - lastHeard > 0.3;
+      const start = onsets.find(x => x != null), expEnd = start + units.reduce((x, y) => x + y, 0) * uT + 2 * uT * npb;
+      const lastDone = fp === G - 1 && now - onsets[G - 1] > 0.6 && now - lastHeard > 0.3;
       const gaveUp = now - lastHeard > 2.5;
-      const hardStop = now > expEnd + Math.max(10, 1.5 * (expEnd - onsets[0]));
-      if (lastDone || gaveUp || hardStop || (fp === N - 1 && now - onsets[N - 1] > 3)) finish(now, lag);
+      const hardStop = now > expEnd + Math.max(10, 1.5 * (expEnd - start));
+      if (lastDone || gaveUp || hardStop || (fp === G - 1 && now - onsets[G - 1] > Math.max(3, 1.5 * units[G - 1] * uT))) finish(now, lag);
     };
     const finish = (now, lag) => {
       cancelAnimationFrame(run.raf);
       const first = onsets.find(x => x != null);
       const frames = live.filter(d => d.t >= first - 0.4 && d.t <= now);
-      const how = { npb, target: tgtBpm, open: D.notes.map((_, i) => isOpen(D, i)), thresh: A.Mic.thresh }, r2 = scoreScaleRun(frames, T, how);
+      const how = { npb, target: tgtBpm, open: D.notes.map((_, i) => isOpen(D, i)), thresh: A.Mic.thresh, ...(D.pat ? { len } : {}) }, r2 = scoreScaleRun(frames, T, how);
       keepTrace('run', frames, T, how, r2, { skey: D.skey, bow: D.bow || null });
-      run.marks = r2.notes.map(x => ({ k: x.dev == null ? 'none' : Math.abs(x.dev) > 50 ? 'bad' : devColor(x.dev), dev: x.dev }));
+      run.marks = r2.notes.map(x => ({ rep: x.rep, k: x.dev == null ? 'none' : Math.abs(x.dev) > 50 ? 'bad' : devColor(x.dev), dev: x.dev }));
       run.marks.forEach((k, i) => { const x = run.els[i]; if (!x) return; x.classList.remove('pa-cur'); x.classList.add('pa-' + k.k); if (k.dev != null) x.style.color = devShade(Math.abs(k.dev) > 50 ? 99 : k.dev, pcol); });
       if (paGuide) {
         r2.notes.forEach((x, k) => { const n = paGuide.notes[k]; if (x.onset != null) { n.t0 = x.onset - lag; n.t1 = (x.end != null ? x.end : x.onset + uT) - lag; } n.dev = x.dev == null ? null : Math.abs(x.dev) > 50 ? 99 : x.dev; n.marked = x.dev != null; });
         paGuide.done = true; paGuide.data = frames; paGuide.end = Math.max(...paGuide.notes.map(n => n.t1));
       }
-      const cnt = k => run.marks.filter(x => x.k === k).length;
+      const cnt = k => run.marks.filter(x => x.k === k && !x.rep).length;
       // sharp and flat as signs too, for anyone who can't rely on the colours
-      if (state.settings.signs) r2.notes.forEach((x, k) => { if (x.dev != null && Math.abs(x.dev) >= 12.5) markSign(run.els[k], Math.abs(x.dev) > 50 ? '×' : x.dev > 0 ? '▲' : '▼'); });
+      if (state.settings.signs) r2.notes.forEach((x, k) => { if (!x.rep && x.dev != null && Math.abs(x.dev) >= 12.5) markSign(run.els[k], Math.abs(x.dev) > 50 ? '×' : x.dev > 0 ? '▲' : '▼'); });
       if (run.clip) { run.clip.save({ kind: 'run', skey: D.skey, bow: D.bow || null, target: tgtBpm, npb, targets: T.map(x => +x.toFixed(3)), open: D.notes.map((_, i) => isOpen(D, i)), result: { score: r2.score, grade: r2.grade, notes: r2.notes.map(x => ({ dev: r1(x.dev), set: r1(x.set), step: r1(x.step), on: x.onset == null ? null : +(x.onset - run.clip.t0).toFixed(3) })) } }); run.clip = null; }
       let html;
       if (r2.heard < N * 0.75) html = `Stopped after ${r2.heard} of ${N} notes. Play the whole scale to get a grade (or play a little louder if notes were missed).`;

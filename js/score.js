@@ -47,7 +47,22 @@ const median = a => { const b = a.slice().sort((x, y) => x - y); return b.length
 const average = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 function scoreScaleRun(frames, T, o) { return markRun(measureRun(frames, T, o), o); }
 // o.open: which notes are open strings; o.thresh: the quietest level that counted as sound
+// o.len: each note's written length, in the usual note's (1 unless it's held)
+// Where the same note is written twice or more in a row (the top of a scale variation), the bow changes between them
+// can't be relied on to be heard, so they're measured as one stretch of sound and share what was found; 'rep' marks the
+// second and later ones, which aren't marked again.
+const stretches = T => { const out = []; T.forEach((x, k) => { if (k && x === T[k - 1]) out[out.length - 1].n++; else out.push({ k, n: 1 }); }); return out; };
 function measureRun(frames, T, o) {
+  const seq = stretches(T), len = k => (o.len && o.len[k]) || 1;
+  const found = measureNotes(frames, seq.map(q => T[q.k]), { ...o, open: seq.map(q => !!(o.open && o.open[q.k])) });
+  return seq.flatMap((q, j) => {
+    const f = found[j]; let units = 0; for (let i = 0; i < q.n; i++) units += len(q.k + i);
+    if (units === 1) return [f];
+    let at = 0; const per = f.onset == null ? 0 : (f.end - f.onset) / units;
+    return Array.from({ length: q.n }, (_, i) => { const a = at; at += len(q.k + i); return { ...f, held: true, rep: i > 0, onset: f.onset == null ? null : f.onset + a * per, end: f.onset == null ? null : f.onset + at * per }; });
+  });
+}
+function measureNotes(frames, T, o) {
   frames = despike(frames);
   const N = T.length, F = frames.length;
   // dev: where it landed, set: where it had settled by its last third (both ¢ from true)
@@ -94,9 +109,9 @@ function measureRun(frames, T, o) {
   return notes;
 }
 // how far each step was from its true size: ¢, null where there's no step to mark, 99 for a wrong or missed note
-function stepErrors(notes) {
+function stepErrors(all) {
   const good = n => n && n.dev != null && Math.abs(n.dev) <= 50;
-  return notes.map((n, k) => {
+  const notes = all.filter(n => !n.rep), errs = notes.map((n, k) => {
     if (n.onset == null || (n.dev != null && !good(n))) return 99;
     if (n.dev == null || n.open) return null;
     // from the last note that was right (a wrong or missing one has already been charged)
@@ -108,21 +123,24 @@ function stepErrors(notes) {
     if (!notes[j].open && good(p) && (!q || (good(q) && Math.abs(p.dev - q.dev) <= 10)) && Math.abs(n.dev - p.dev) < Math.abs(e)) e = n.dev - p.dev;
     return e;
   });
+  let k = 0; return all.map(n => n.rep ? null : errs[k++]);
 }
 function markRun(notes, o, M = MARK) {
   const N = notes.length, res = { notes, heard: notes.filter(n => n.dev != null).length, pitch: null, tune: null, steps: null, timing: null, tone: null, score: 0, grade: 'Fail', held: null, bpm: null, hold: null };
   if (!notes.some(n => n.onset != null)) return res;
   const curve = (c, [a, b]) => clamp(1 - (Math.abs(c) - a) / (b - a), 0, 1);
-  const tune = notes.map(n => n.dev != null ? (Math.abs(n.dev) > 50 ? 0 : curve(n.dev, M.tune)) : n.onset == null ? 0 : null).filter(x => x != null);
+  const own = notes.filter(n => !n.rep);   // each stretch of sound counts once
+  const tune = own.map(n => n.dev != null ? (Math.abs(n.dev) > 50 ? 0 : curve(n.dev, M.tune)) : n.onset == null ? 0 : null).filter(x => x != null);
   const errs = stepErrors(notes); notes.forEach((n, k) => { n.step = errs[k] == null || Math.abs(errs[k]) >= 99 ? null : errs[k]; });
   const st = errs.filter(x => x != null).map(x => Math.abs(x) >= 99 ? 0 : curve(x, M.step));
   const pc = x => x == null ? null : Math.round(x * 100), a = average(tune), b = average(st);
   res.tune = pc(a); res.steps = pc(b); res.pitch = pc(b == null ? a : a * M.tuneShare + b * (1 - M.tuneShare));
-  const wd = notes.filter(n => n.dev != null && n.db != null);
+  const wd = own.filter(n => n.dev != null && n.db != null);
   if (wd.length) { const mdb = median(wd.map(n => n.db)); res.tone = pc(average(wd.map(n => 0.5 * clamp((n.clar - 0.8) / 0.1, 0, 1) + 0.5 * clamp(1 - (Math.abs(n.db - mdb) - 3) / 6, 0, 1)))); }
   // evenness: note lengths against the median, with an allowance for how precisely note starts can be heard
   const lens = [];
-  for (let k = 1; k < N; k++) { const a = notes[k - 1], b = notes[k]; if (a.onset != null && b.onset != null && a.voiced >= 3 && b.voiced >= 3) lens.push({ k, g: b.onset - a.onset }); }
+  // (a held note, or the same note written again, is as long as you like)
+  for (let k = 1; k < N; k++) { const a = notes[k - 1], b = notes[k]; if (a.held || b.rep) continue; if (a.onset != null && b.onset != null && a.voiced >= 3 && b.voiced >= 3) lens.push({ k, g: b.onset - a.onset }); }
   if (lens.length >= 4) {
     // the reference note length: the median of neighbouring pairs averaged, so a long-short rhythm is measured
     // against its true pulse rather than against its long or short notes

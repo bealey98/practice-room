@@ -17,12 +17,17 @@ test('every preset adds up to its length, and the main piece is never squeezed o
     assert.ok(steps.every(s => s.min >= 3));
   }
 });
-test('variations never repeat a note and keep every group whole', () => {
-  for (const [t, type] of [['D', 'major'], ['D', 'melodic'], ['G', 'harmonic']]) for (const p of Object.keys(ctx.Scales.VARIATIONS)) {
-    const v = ctx.Scales.variation(ctx.Scales.scaleNotes(t, type, 2, ctx.Scales.startOctaves(t, type, 2)[0]), p);
-    v.notes.forEach((n, i) => { if (i) assert.notEqual(n.midi, v.notes[i - 1].midi); });
-    assert.equal(v.groups[v.groups.length - 1][1], v.notes.length - 1);
+test('variations go right to the top, resolve, and mirror on the way down', () => {
+  const { Scales: Sc } = ctx, name = n => 'CDEFGAB'[n.li] + (n.acc > 0 ? '#' : n.acc < 0 ? 'b' : '');
+  const make = (t, type, oct, p) => Sc.variation(Sc.scaleNotes(t, type, oct, Sc.startOctaves(t, type, oct)[0]), p);
+  // the spec's counts for two octaves: notes in each direction, resolving note included
+  for (const [p, each] of [['3rds', 27], ['4ths', 25], ['3note', 39], ['6ths', 21]]) for (const type of ['major', 'melodic', 'harmonic']) {
+    const v = make('D', type, 2, p); assert.equal(v.half, each); assert.equal(v.notes.length, each * 2);
+    const top = Math.max(...v.notes.map(n => n.midi)); assert.equal(v.notes[v.half - 1].midi, top); assert.equal(v.notes[v.half].midi, top); assert.equal(v.notes.at(-1).midi, v.notes[0].midi);
+    if (p !== '3note') { let at = 0; v.notes.forEach((n, i) => { if (i === v.half) assert.equal(at % 4, 0); at += n.len || 1; }); assert.equal(at % 4, 0); }
+    if (type !== 'melodic') { const core = Array.from(v.notes).filter(n => !n.len).map(n => n.midi); assert.deepEqual(core, core.slice().reverse()); }
   }
+  assert.equal(Array.from(make('D', 'major', 2, '3rds').notes.slice(22, 32), name).join(' '), 'A C# B D D D B C# A B');
 });
 
 // a simulated scale: per-note cents over time, sampled as the microphone would
@@ -52,6 +57,14 @@ test('vibrato is heard as its centre', () => { const r = score(play((k, w) => 15
 test('one long hesitation holds the grade back; steady slow playing keeps its evenness', () => {
   const r = score(play(() => 0, { lens: T.map((_, k) => k === 5 ? 1.5 : 0.45) })); assert.ok(r.timing < 75); assert.notEqual(r.grade, 'Distinction');
   assert.ok(score(play(() => 0, { dur: 0.6 })).timing > 95);
+});
+test('repeated top notes are one stretch of sound: marked once, held as long as you like, bow changes heard or not', () => {
+  const run2 = (T2, len, secs, gap) => { const fr = []; let start = 0, t = 0; T2.forEach((m, k) => { const d = secs[k]; for (; t < start + d; t += 1 / 60) { const w = t - start; fr.push({ t, midi: w < 0.012 || (gap && w > d - gap) ? null : m + 0.03, rms: 0.05, clarity: 0.95 }); } start += d; }); ctx._f = fr; ctx._T = T2; ctx._o = { npb: 2, target: 80, len }; return run('scoreScaleRun(_f, _T, _o)'); };
+  const T2 = [62, 66, 64, 67, 66, 69, 69, 69, 66, 67, 64, 66, 62, 62], len = T2.map((_, i) => i === 6 || i === 13 ? 2 : 1), q = 0.375;
+  for (const [hold, gap] of [[2, 0], [2, 0.06], [4, 0], [1, 0.06]]) {
+    const r = run2(T2, len, len.map((l, i) => i === 6 ? hold * q : l * q), gap); assert.equal(r.grade, 'Distinction', `hold ${hold}`); assert.ok(r.timing > 90, `${r.timing}`); assert.equal(r.heard, 14);
+    assert.equal(r.notes.filter(n => n.rep).length, 3); assert.ok(r.notes.every(n => Math.abs(n.dev - 3) < 2)); assert.ok(Math.abs(r.bpm - 80) <= 2);
+  }
 });
 test('finger drills: the right notes for the string and position', () => {
   assert.equal(ctx.FW.fingerMidi('A', 1, '23', 2), 73); assert.equal(ctx.FW.fingerMidi('G', 1, '12', 0), 55);

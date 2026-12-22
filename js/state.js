@@ -209,6 +209,16 @@ state.history = state.history || [];
 state.tempo = state.tempo || {};
 state.stepTools = state.stepTools || {};
 state.droneNote = state.droneNote || {};
+// Scale variations now turn at the top note itself: three notes more at the turn (and a resolving note at the end of the
+// broken intervals). What was saved note by note, recent runs and changed fingerings, moves along with its notes.
+if (!state.turnV) {
+  const shift = { '3rds': [2, 2], '4ths': [3, 2], '6ths': [5, 2], '3note': [2, 3] };   // the group's span, and its notes
+  const upTo = k => { const [, , oct, , pat] = k.split('|'), v = shift[pat]; return v ? { up: (oct * 7 - v[0] + 1) * v[1], old: (2 * (oct * 7 - v[0]) + 1) * v[1], end: v[1] === 2 ? [null] : [] } : null; };
+  Object.entries(state.scaleStats || {}).forEach(([k, r]) => { const u = upTo(k); if (!u) return; const move = a => a && a.length === u.old ? [...a.slice(0, u.up), null, null, null, ...a.slice(u.up), ...u.end] : a; r.runs.forEach(x => { x.dev = move(x.dev); x.settle = move(x.settle); x.gap = move(x.gap); }); });
+  const ov = (state.fing || {}).ov || {};
+  Object.keys(ov).forEach(k => { const u = upTo(k); if (u) ov[k] = Object.fromEntries(Object.entries(ov[k]).map(([i, v]) => [+i >= u.up ? +i + 3 : +i, v])); });
+  state.turnV = 1;
+}
 state.scaleList = state.scaleList || DEFAULT_SCALE_LIST.map(x => ({ ...x }));
 if (!state.scaleListV) {   // switch to exam-style 7ths (dominant and diminished)
   const order = DEFAULT_SCALE_LIST.map(x => x.type);

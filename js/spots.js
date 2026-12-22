@@ -46,7 +46,7 @@ function troubleSpots(D) {
     return { mean: m, sd, lo: Math.min(...x), hi: Math.max(...x), n: x.length, bad: mine && x.filter(q => Math.abs(q) >= 12).length >= 3 };
   };
   const prob = D.notes.map((_, i) => {
-    const v = vals(i); if (v.length < 3 || isOpen(D, i)) return null;   // an open string that's out needs the tuner, not practice
+    const v = vals(i); if (v.length < 3 || isOpen(D, i) || (i && D.notes[i].midi === D.notes[i - 1].midi)) return null;   // an open string that's out needs the tuner, not practice
     const off = v.filter(x => Math.abs(x) > TOL()).length, meanAbs = mean(v.map(x => Math.min(60, Math.abs(x))));
     const slow = runs.map(r => r.settle && r.settle[i]).filter(x => x != null && x > 3).length;
     const gs = runs.map(r => r.gap && r.gap[i]).filter(x => x != null), hes = gs.filter(x => x >= 1.6).length;

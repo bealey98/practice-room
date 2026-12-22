@@ -80,6 +80,20 @@ await test('the trace names notes as the scale does, in every key', async () => 
     return { n, bad: [...new Set(bad)].slice(0, 8), seen }; });
   ok(r.n > 1500 && !r.bad.length && r.seen.dim === 'G♭' && r.seen.harm === 'F♯', 'names', r); await p.context().close();
 });
+await test('a variation is followed through the turn at the top, graded, and its Check run passes the repeats', async () => {
+  const p = await open(); await p.evaluate(() => { const s = __app.state; s.settings.traceTuning = 'et'; s.day.svPat = '3rds'; s.day.checked = new Proxy({}, { get: () => true }); s.sv.scales.major.oct = 1; }); await step(p, 'scalevar'); await p.click('.check li:nth-child(2)'); await quietMic(p);
+  ok((await p.$$('#sc-score .abcjs-note')).length === 26, 'notes'); await p.click('#pa-go'); await p.waitForFunction(() => __app.paGuide);
+  const r = await p.evaluate(() => new Promise(res => { const it = __app.scaleItems()[1], D = __app.getScale(it.tonic, it.type, it.oct, it.start, it.pat), cx = Audio2.getCtx(), t0 = cx.currentTime + 0.3, q = 0.32, seen = [], ev = []; let t = 0, late = 0; D.notes.forEach((n, i) => { const d = (n.len || 1) * q; ev.push([t, t + d, n.midi, i]); t += d; });
+    const iv = setInterval(() => { const now = cx.currentTime, x = now - t0, e = ev.find(v => x >= v[0] && x < v[1]); __app.live.push({ t: now, midi: e && x - e[0] > 0.012 ? e[2] : null, rms: e ? 0.05 : 0.0002, clarity: 0.95 }); const txt = document.querySelector('#pa-res').textContent, m = /Note (\d+) of/.exec(txt); if (m && seen[seen.length - 1] !== +m[1]) seen.push(+m[1]); if (m && e && x - e[0] > 0.25) late = Math.max(late, Math.abs(e[3] + 1 - m[1])); if (x > 1 && !m && !/Start when/.test(txt)) { clearInterval(iv); res({ txt, seen, late }); } }, 16); }));
+  ok(/Distinction/.test(r.txt) && r.seen.every((n, i) => n === i + 1) && r.seen.length >= 25 && r.late <= 1, 'run', r);
+  await p.evaluate(() => { __app.state.day.checked = {}; __app.render(); }); await p.click('#pa-go');
+  const c = await p.evaluate(() => new Promise(res => { const cx = Audio2.getCtx(), t0 = cx.currentTime; let i0 = -1, since = 0; const iv = setInterval(() => { const now = cx.currentTime, i = [...document.querySelectorAll('#sc-score .abcjs-note')].findIndex(e => e.classList.contains('pa-cur')); if (i !== i0) { i0 = i; since = now; } const e = Audio2.Mic.expect, m = i >= 0 && now - since > 0.1 && e ? e[0] : null; __app.live.push({ t: now, midi: m, rms: m ? 0.05 : 0.0002, clarity: 0.95 }); const x = document.querySelector('#pa-res').textContent; if (/done/.test(x) || now - t0 > 45) { clearInterval(iv); res(x); } }, 16); })); ok(/23 of 23/.test(c), 'check', c); await p.context().close();
+});
+await test('saved variation history and fingerings move with their notes', async () => {
+  const s = JSON.parse(V32); s.scaleStats['D|major|2|4|3rds'] = { runs: [{ t: 1, kind: 'run', dev: Array.from({ length: 50 }, (_, i) => i), settle: null, gap: null }] }; s.fing = s.fing || {}; s.fing.ov = { 'D|major|2|4|3rds': { 5: { s: 1, f: 2 }, 26: { s: 3, f: 3 } } };
+  const p = await open({ seed: JSON.stringify(s) }), r = await p.evaluate(() => { const s = __app.state, D = __app.getScale('D', 'major', 2, 4, '3rds'); return { n: D.notes.length, dev: s.scaleStats[D.skey].runs[0].dev, ov: Object.keys(s.fing.ov[D.skey]).join(), at: 'CDEFGAB'[D.notes[29].li] }; });
+  ok(r.n === 54 && r.dev.length === 54 && r.dev[25] === 25 && r.dev[27] === null && r.dev[29] === 26 && r.dev[53] === null && r.ov === '5,29' && r.at === 'C', 'moved', r); await p.context().close();
+});
 await test('scale variations keep their own octaves', async () => {
   const p = await open(), pick = async o => { await p.click('#m-scales .more'); await p.click(`[data-k=oct] [data-v="${o}"]`); }, title = () => p.innerText('.navrow b');
   await p.evaluate(() => { __app.state.day.coreAB = 'A'; }); await step(p, 'scalevar'); await p.click('.check li:nth-child(2)'); ok(/2 oct/.test(await title()), 'start', await title()); await pick(1); ok(/1 oct/.test(await title()), 'changed', await title());

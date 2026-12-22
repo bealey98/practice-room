@@ -110,9 +110,11 @@
 
   // Scale variations, built from a scale's own notes (so the descending form of a melodic minor is kept):
   // S = the ascending scale, D = the descending form, both indexed from the bottom (S[0] tonic … S[n] top).
-  // Broken intervals go up in pairs (S[i], S[i+k]) to the top, then down in pairs (D[i], D[i−k]) starting a step
-  // below it, ending on the tonic; 3-note groups the same way. Starting the way down a step below the top keeps
-  // every group whole and never repeats a note (…A C | B G A F… in broken thirds).
+  // Broken intervals go up in pairs (S[i], S[i+k]) and resolve on the top note; then down in pairs from the top
+  // (D[i], D[i−k]), resolving on the tonic, so the way down mirrors the way up (…A C♯ | B D | D | D B | C♯ A…).
+  // The resolving note is held (len, in quavers) long enough for what follows to start on a strong beat.
+  // 3-note groups go up and down the same way and already end on the top note and the tonic, so nothing is added.
+  // half is where the way down starts.
   const VARIATIONS = {
     '3rds': { label: 'Broken thirds', step: 2 },
     '4ths': { label: 'Broken fourths', step: 3 },
@@ -121,14 +123,18 @@
   };
   function variation(notes, pat) {
     const V = VARIATIONS[pat], n = (notes.length - 1) / 2;
-    if (!V || n !== Math.floor(n)) return { notes, groups: null };
+    if (!V || n !== Math.floor(n)) return { notes, groups: null, half: null };
     const Sx = notes.slice(0, n + 1), Dx = i => notes[2 * n - i], span = V.group ? 2 : V.step;
-    const gs = [];
-    for (let i = 0; i + span <= n; i++) gs.push(V.group ? [Sx[i], Sx[i + 1], Sx[i + 2]] : [Sx[i], Sx[i + span]]);
-    for (let i = n - 1; i - span >= 0; i--) gs.push(V.group ? [Dx(i), Dx(i - 1), Dx(i - 2)] : [Dx(i), Dx(i - span)]);
     const out = [], groups = [];
-    gs.forEach(g => { groups.push([out.length, out.length + g.length - 1]); out.push(...g); });
-    return { notes: out, groups };
+    const put = g => { groups.push([out.length, out.length + g.length - 1]); out.push(...g); };
+    const resolve = (x, count) => { if (!V.group) out.push({ ...x, len: count % 2 ? 2 : 4 }); };   // count: pairs just played
+    let c = 0;
+    for (let i = 0; i + span <= n; i++, c++) put(V.group ? [Sx[i], Sx[i + 1], Sx[i + 2]] : [Sx[i], Sx[i + span]]);
+    resolve(Sx[n], c);
+    const half = out.length;
+    for (let i = n; i - span >= 0; i--) put(V.group ? [Dx(i), Dx(i - 1), Dx(i - 2)] : [Dx(i), Dx(i - span)]);
+    resolve(Dx(0), c);
+    return { notes: out, groups, half };
   }
 
   function plainSpelling(n) {
@@ -351,9 +357,12 @@
     // would sit on top of the finger numbers
     const trip = opts.group === 3;
     const perBar = trip ? 12 : T.chord ? T.chord.length : 8, len = T.chord ? '2' : '', lastLen = trip ? '3' : '4';
+    const held = notes.some(n => n.len);   // held notes: count bars in quavers rather than notes
+    let at = 0;
     notes.forEach((n, i) => {
-      if (i > 0 && i % perBar === 0) { body += ' | '; cur = {}; }
-      else if (trip ? i > 0 && i % 3 === 0 : T.chord ? i > 0 : (i > 0 && i % (perBar / 2) === 0)) body += ' ';
+      if (i > 0 && at % perBar === 0) { body += ' | '; cur = {}; }
+      else if (trip ? i > 0 && at % 3 === 0 : T.chord ? i > 0 : (i > 0 && at % (perBar / 2) === 0)) body += ' ';
+      at += n.len || 1;
       const key = n.li + ':' + n.oct;
       const have = key in cur ? cur[key] : (sig[n.li] || 0);
       let acc = '';
@@ -368,7 +377,7 @@
       const sl = opts.slurs || [], open_ = sl.some(g => g[0] === i), close_ = sl.some(g => g[1] === i);
       if (open_) body += '(';
       const start = head.length + body.length;
-      body += deco + acc + abcPitch(n) + (isLast ? lastLen : len) + (close_ ? ')' : '');
+      body += deco + acc + abcPitch(n) + (n.len || (isLast && !held ? lastLen : len)) + (close_ ? ')' : '');
       spans.push({ start, end: head.length + body.length });
     });
     body += ' |]';

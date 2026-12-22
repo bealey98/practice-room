@@ -85,7 +85,8 @@ function slursOf(D, bow) {
   else if (bow === 'oct') every(chord ? chord.length : S.TYPES[D.type].chromatic ? 12 : 7);
   else if (bow === 'whole') { const top = (N - 1) / 2; out.push([0, top], [top + 1, N - 1]); }
   else if (bow === 'grp' && D.groups) D.groups.forEach(g => out.push(g));
-  else if (bow === 'two' && D.groups) for (let i = 0; i < D.groups.length; i += 2) out.push([D.groups[i][0], (D.groups[i + 1] || D.groups[i])[1]]);
+  // two groups to a bow, counted afresh from the top so the way down starts with a new bow
+  else if (bow === 'two' && D.groups) for (const part of [D.groups.filter(g => g[0] < D.half), D.groups.filter(g => g[0] >= D.half)]) for (let i = 0; i < part.length; i += 2) out.push([part[i][0], (part[i + 1] || part[i])[1]]);
   return out;
 }
 // what a scale item is ticked off under today
@@ -96,13 +97,13 @@ function getScale(tonic, type, oct, start, pat) {
   let starts = S.startOctaves(tonic, type, oct);
   while (!starts.length && oct > 1) { oct--; starts = S.startOctaves(tonic, type, oct); }
   if (!starts.includes(start)) start = starts[0];
-  let notes = S.scaleNotes(tonic, type, oct, start), groups = null;
-  if (pat) ({ notes, groups } = S.variation(notes, pat));
+  let notes = S.scaleNotes(tonic, type, oct, start), groups = null, half = null;
+  if (pat) ({ notes, groups, half } = S.variation(notes, pat));
   const skey = [tonic, type, oct, start].join('|') + (pat ? '|' + pat : '');
   const ovs = state.fing.ov[skey] || {};
   const options = S.fingeringOptions(notes, ovs);
   const chosen = options.find(o => o.id === (state.fing.prefs[skey] || 'default')) || options[0];
-  return { tonic, type, oct, start, starts, notes, skey, ovs, options, chosen, pat, groups };
+  return { tonic, type, oct, start, starts, notes, skey, ovs, options, chosen, pat, groups, half };
 }
 function drawScore(box, D, onEdit) {
   const { abc, spans } = S.toAbc(D.notes, D.chosen.result.states, D.tonic, D.type, { group: D.pat === '3note' ? 3 : 0, slurs: D.bow ? slursOf(D, D.bow) : null });
