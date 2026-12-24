@@ -17,6 +17,16 @@ function setPlan(p) {
   if (was && !d.finished) startTimer();
   save();
 }
+// Saturday's vibrato and sight-reading time goes to the piece. Done once, and not in the middle of a day that has used
+// the old session, so that day's record keeps all of its sections.
+function lighterSaturday() {
+  if (state.satPieceV) return;
+  const d = state.day, x = sessById('sat');
+  if (d && d.plan === 'sat' && Object.values(d.prog).some(p => p.el > 0 || p.done)) return;
+  const pc = x && x.steps.find(q => q.kind === 'pieces'), gone = pc ? x.steps.filter(q => q.kind === 'vibrato' || q.kind === 'sight') : [];
+  if (gone.length) { pc.min += gone.reduce((a, q) => a + q.min, 0); x.steps = x.steps.filter(q => !gone.includes(q)); }
+  state.satPieceV = 1; save();
+}
 function ensureDay() {
   const k = dayKey();
   if (state.day && state.day.date === k) return false;
@@ -31,6 +41,7 @@ function ensureDay() {
     // an alternating section only gives up its turn once it has been practised
     for (const g of altGroups(prevSteps)) { const id = (prev.alt || {})[g]; if (id && prev.prog[id] && prev.prog[id].el > 60) (state.altLast = state.altLast || {})[g] = id; }
   }
+  state.day = null; lighterSaturday();
   state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
   pickAlts();
   schedPlan();

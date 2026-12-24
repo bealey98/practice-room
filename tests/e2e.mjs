@@ -100,6 +100,24 @@ await test('scale variations keep their own octaves', async () => {
   await step(p, 'scales'); ok(/2 oct/.test(await title()), 'main scale moved too', await title()); await pick(3); ok(/3 oct/.test(await title()), 'main', await title());
   await step(p, 'scalevar'); ok(/1 oct/.test(await title()), 'variation moved too', await title()); await p.reload(); await p.waitForFunction(() => window.__app); ok(await p.evaluate(() => __app.state.sv.scales.major.oct) === 1, 'kept'); await p.context().close();
 });
+await test('Saturday gives its vibrato and sight-reading time to the piece, after any day that used the old one', async () => {
+  const sat = p => p.evaluate(() => __app.state.sessions.find(x => x.id === 'sat').steps.map(x => x.kind + x.min).join());
+  let p = await open(); ok(await sat(p) === 'tone5,scales20,pieces35', 'steps', await sat(p)); await p.context().close();
+  const seed = await (async () => { const q = await open(); const o = await q.evaluate(old => { const s = __app.state; delete s.satPieceV; s.sessions.find(x => x.id === 'sat').steps = old; s.day.plan = 'sat'; old.forEach(x => { s.day.prog[x.id] = { el: 300, done: true }; }); return JSON.stringify(s); }, JSON.parse(V32).satSteps); await q.context().close(); return o; })();
+  p = await open({ seed }); ok(await sat(p) === 'tone5,vibrato5,scales20,sight5,pieces25', 'left alone today', await sat(p)); await p.context().close();
+  p = await open({ seed, date: '2026-12-22T15:00:00Z' }); ok(await sat(p) === 'tone5,scales20,pieces35', 'next day', await sat(p)); ok(await p.evaluate(() => __app.state.history[0].steps.length) === 5, 'record keeps all five'); await p.context().close();
+});
+await test('setting the volume range counts you in, waits for the note, and can be cancelled', async () => {
+  const p = await open(); await p.evaluate(() => { __app.state.settings.toneLive = true; }); await step(p, 'tone'); await quietMic(p);
+  await p.evaluate(() => { window._db = -70; setInterval(() => { const t = Audio2.getCtx().currentTime; Audio2.Mic.listeners.forEach(f => f({ t, midi: window._db > -60 ? 69 : null, rms: 10 ** (window._db / 20), clarity: 0.95, gated: false })); }, 16); });
+  const n = () => p.evaluate(() => document.querySelector('#tn-cal .n').textContent), t = () => p.evaluate(() => document.querySelector('#tn-cal .t').textContent);
+  await p.click('#tn-cal-b'); ok(await n() === '5' && /Softest/.test(await t()), 'count-in', await n()); await p.click('#tn-cal-b'); ok(!await p.$('#tn-cal'), 'cancelled');
+  await p.click('#tn-cal-b'); await p.evaluate(() => { window._db = -20; }); await p.waitForTimeout(2000); await p.evaluate(() => { window._db = -70; });   // noise during the count-in isn't measured
+  await p.waitForFunction(() => document.querySelector('#tn-cal .n').textContent === 'Play'); await p.waitForTimeout(1500); ok(await n() === 'Play', 'waits', await n()); await p.evaluate(() => { window._db = -45; });
+  await p.waitForFunction(() => /Loudest/.test(document.querySelector('#tn-cal .t').textContent)); ok(await n() === '3', 'second count', await n()); await p.evaluate(() => { window._db = -70; });
+  await p.waitForFunction(() => document.querySelector('#tn-cal .n').textContent === 'Play'); await p.evaluate(() => { window._db = -20; }); await p.waitForFunction(() => __app.state.settings.toneRange);
+  const r = await p.evaluate(() => __app.state.settings.toneRange); ok(Math.abs(r.lo + 48) < 1.5 && Math.abs(r.hi + 20) < 1.5, 'range', r); await p.context().close();
+});
 await test('vibrato and finger work take turns; Saturday takes none', async () => {
   let seed = V32, seq = ''; for (const d of [22, 23, 24, 25, 26, 27, 28]) { const p = await open({ date: `2026-12-${d}T15:00:00Z`, seed }); const o = await p.evaluate(() => { const s = __app.state; s.steps.forEach(x => { s.day.prog[x.id] = { el: 600, done: false }; }); return [s.day.plan === 'sat' ? '' : s.steps.find(x => /vibrato|fingers/.test(x.kind)).kind[0], JSON.stringify(s)]; }); seq += o[0]; seed = o[1]; await p.context().close(); }
   ok(/^(vf)+$|^(fv)+$/.test(seq) && seq.length === 6, 'order', seq);

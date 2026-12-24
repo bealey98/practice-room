@@ -120,6 +120,16 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .tracep .hud span{font-size:17px;font-variant-numeric:tabular-nums;font-weight:600}
 .tracep .blindmsg{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);text-align:center;padding:10px;background:var(--bg)}
 .tracep .blindmsg[hidden]{display:none}
+.calib{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:var(--surf);border-radius:12px}
+.calib .t{font-size:20px;font-weight:600}
+.calib .n{font-size:48px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.calib .m{display:flex;align-items:center;gap:12px;width:min(520px,88%)}
+.calib .bar{position:relative;flex:1;height:18px;border-radius:9px;background:var(--line);overflow:hidden}
+.calib .bar .lv{position:absolute;inset:0 auto 0 0;background:var(--good)}
+.calib .bar .mk{position:absolute;top:0;bottom:0;width:3px;background:var(--ink)}
+.calib .db{width:56px;text-align:right;font-variant-numeric:tabular-nums}
+.calib .hold{width:min(520px,88%);height:4px;border-radius:2px;background:var(--line);overflow:hidden}
+.calib .hold .pr{display:block;height:100%;width:0;background:var(--acc)}
 .tracep .hdr{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
 .rec{background:var(--bad);color:#fff}
 .dot{width:12px;height:12px;border-radius:50%;background:var(--bad);display:inline-block}

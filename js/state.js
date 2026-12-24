@@ -61,7 +61,7 @@ if (!state.etudeV) {   // one 20-minute étude step instead of separate étude s
 // state.steps is whichever routine today uses.
 const SAT_SCALES = ['major', 'harmonic', 'arpMajor', 'arpDom7'];
 function makeSat(main) {
-  return [['tone', 5, 'Long bows on each string, then a shape or two.'], ['vibrato', 5, ''], ['scales', 20, 'A shorter list today.'], ['sight', 5, ''], ['pieces', 25, 'One piece: whichever your lesson is on.']]
+  return [['tone', 5, 'Long bows on each string, then a shape or two.'], ['scales', 20, 'A shorter list today.'], ['pieces', 35, 'One piece: whichever your lesson is on.']]
     .map(([kind, min, note]) => {
       const m = main.find(x => x.kind === kind);
       return { id: m ? m.id : uid(), name: kind === 'pieces' ? 'Piece' : kind === 'scales' ? 'Scales and arpeggios' : m ? m.name : KINDS[kind].label, min, kind, note, ...(kind === 'scales' ? { scaleTypes: SAT_SCALES.slice() } : {}), ...(kind === 'pieces' ? { onePiece: true } : {}) };

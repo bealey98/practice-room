@@ -1,7 +1,7 @@
 /* Practice Room: Start the app. */
 'use strict';
 /* ================= boot ================= */
-ensureDay(); checkAway();
+ensureDay(); lighterSaturday(); checkAway();
 if (!sessById(state.day.plan)) setPlan(planFor());
 pickAlts();
 if (!state.day.svPat) schedPlan();
