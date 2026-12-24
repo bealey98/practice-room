@@ -191,6 +191,10 @@ function altPick(base, g) {
   const want = state.day && state.day.alt && state.day.alt[g];
   return ms.some(x => x.id === want) ? want : ms[0].id;
 }
+// A step can go along with one that alternates (withId): it's in on the days that one is, so trills and vibrato together
+// take turns with finger work.
+const partnerOf = (base, x) => (x.withId && base.find(q => q.id === x.withId && q.alt)) || null;
+const altName = (base, m) => [...base.filter(x => x.withId === m.id), m].map((x, i) => i ? x.name.charAt(0).toLowerCase() + x.name.slice(1) : x.name).join(' and ');
 const altGroups = base => [...new Set(base.filter(x => x.alt).map(x => x.alt))].filter(g => base.filter(x => x.alt === g).length > 1);
 // a new day (or a session not used yet today) takes the next member of each group after the one last practised
 function pickAlts() {
@@ -209,14 +213,20 @@ function swapAlt(g) {
   const i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length];
   d.alt = d.alt || {}; d.alt[g] = nx.id;
   let j = cur ? state.steps.findIndex(x => x.id === cur.id) : -1;
-  if (j < 0 && cur && cur.alt === g) j = state.steps.findIndex(x => x.id === nx.id);
+  if (j < 0 && cur && (cur.alt || (partnerOf(base, cur) || {}).alt) === g) j = state.steps.findIndex(x => x.id === nx.id || x.withId === nx.id);
   d.idx = j >= 0 ? j : Math.max(0, state.steps.findIndex(x => !prog(x.id).done));
   if (was) startTimer();
   save();
+  return nx;
 }
 Object.defineProperty(state, 'steps', {
   enumerable: false, configurable: true,
-  get() { const base = sess().steps; return base.some(x => x.alt) ? base.filter(x => !x.alt || altPick(base, x.alt) === x.id) : base; }
+  get() {
+    const base = sess().steps; if (!base.some(x => x.alt)) return base;
+    // (one already practised today stays in, so its time still counts)
+    const began = x => { const p = state.day && state.day.prog && state.day.prog[x.id]; return !!p && (p.el > 0 || p.done); };
+    return base.filter(x => { if (x.alt) return altPick(base, x.alt) === x.id; const p = partnerOf(base, x); return !p || altPick(base, p.alt) === p.id || began(x); });
+  }
 });
 state.sight = Object.assign({ grade: 3, played: {} }, state.sight);
 state.sight.idx = Object.assign({ 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 }, state.sight.idx);

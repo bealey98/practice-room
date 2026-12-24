@@ -27,6 +27,17 @@ function lighterSaturday() {
   if (gone.length) { pc.min += gone.reduce((a, q) => a + q.min, 0); x.steps = x.steps.filter(q => !gone.includes(q)); }
   state.satPieceV = 1; save();
 }
+// Trills (5) and vibrato (5) together take turns with finger work (10). Done once, keeping your place in the day.
+function pairTrills() {
+  if (state.trillV) return;
+  const R = mainSess().steps, by = k => R.find(x => x.kind === k && x.alt === 'vib'), v = by('vibrato'), f = by('fingers'), t = R.find(x => x.kind === 'basic' && /trill/i.test(x.name));
+  if (v && f && t) {
+    const cur = state.day && curStep();
+    t.min = v.min = 5; f.min = 10; t.withId = v.id;
+    if (cur) { const i = state.steps.findIndex(x => x.id === cur.id); state.day.idx = Math.max(0, i >= 0 ? i : state.steps.findIndex(x => !prog(x.id).done)); }
+  }
+  state.trillV = 1; save();
+}
 function ensureDay() {
   const k = dayKey();
   if (state.day && state.day.date === k) return false;

@@ -37,8 +37,8 @@ function vScalesTool(c) {
 
 /* ================= edit routine ================= */
 let editPlan = null;   // the id of the session being edited (today's, unless another was picked)
-// minutes in a day: steps that alternate count once (the longest of their group)
-function dayTotal(steps) { const g = {}; let t = 0; for (const s of steps) { if (s.alt) g[s.alt] = Math.max(g[s.alt] || 0, s.min); else t += s.min; } return t + Object.values(g).reduce((a, b) => a + b, 0); }
+// minutes in a day: steps that alternate count once (the longest of their group, with anything that goes along with it)
+function dayTotal(steps) { const g = {}; let t = 0; for (const s of steps) { if (s.alt) g[s.alt] = Math.max(g[s.alt] || 0, s.min + steps.reduce((a, q) => a + (q.withId === s.id ? q.min : 0), 0)); else if (!partnerOf(steps, s)) t += s.min; } return t + Object.values(g).reduce((a, b) => a + b, 0); }
 function vEdit(c) {
   const x = sessById(editPlan) || sess(), steps = x.steps, today = x === sess();
   c.innerHTML = `<div style="max-width:900px;width:100%;margin:0 auto;display:grid;gap:12px">
@@ -51,7 +51,7 @@ function vEdit(c) {
       <select data-f="kind" aria-label="Type of step">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === s.kind ? 'selected' : ''}>${v.label}</option>`).join('')}</select>
       <span class="row acts" style="gap:4px"><button class="icon" data-mv="-1" aria-label="Move up">↑</button><button class="icon" data-mv="1" aria-label="Move down">↓</button><button class="icon" data-del aria-label="Delete">✕</button></span>
       <input type="text" value="${esc(s.note || '')}" data-f="note" placeholder="Optional note shown during this step" style="grid-column:1/-1" aria-label="Note">
-      ${s.alt && steps.filter(x => x.alt === s.alt).length > 1 ? `<div class="muted small" style="grid-column:1/-1">Alternates day by day with ${steps.filter(x => x.alt === s.alt && x !== s).map(x => esc(x.name)).join(', ')} <button class="ghost small" data-unalt>Stop alternating</button></div>` : ''}
+      ${s.alt && steps.filter(x => x.alt === s.alt).length > 1 ? `<div class="muted small" style="grid-column:1/-1">Alternates day by day with ${steps.filter(x => x.alt === s.alt && x !== s).map(x => esc(altName(steps, x))).join(', ')} <button class="ghost small" data-unalt>Stop alternating</button></div>` : partnerOf(steps, s) ? `<div class="muted small" style="grid-column:1/-1">Only on days with ${esc(partnerOf(steps, s).name)} <button class="ghost small" data-unwith>Every day</button></div>` : ''}
     </li>`).join('')}</ol>
     <button class="ghost" id="ed-sess" style="justify-self:start">All sessions, and new ones from a preset</button></div>`;
   bindDayPick(c);
@@ -62,9 +62,10 @@ function vEdit(c) {
     $$('[data-f]', li).forEach(inp => inp.onchange = () => { const f = inp.dataset.f; steps[i][f] = f === 'min' ? Math.max(1, +inp.value || 1) : inp.value; if (f === 'kind') {
         // a step shared with another session becomes its own when it turns into something else
         if (state.sessions.some(q => q !== x && q.steps.some(z => z.id === steps[i].id))) steps[i].id = uid();
-        ['scaleTypes', 'split', 'alt', 'onePiece', 'otherPieces'].forEach(k => delete steps[i][k]); delete state.stepTools[steps[i].id];
+        ['scaleTypes', 'split', 'alt', 'withId', 'onePiece', 'otherPieces'].forEach(k => delete steps[i][k]); delete state.stepTools[steps[i].id];
       } save(); $('#ed-total').textContent = fmtMin(dayTotal(steps)); });
-    const ua = $('[data-unalt]', li); if (ua) ua.onclick = () => { const g = steps[i].alt; steps.filter(x => x.alt === g).forEach(x => delete x.alt); save(); render(); };
+    const ua = $('[data-unalt]', li); if (ua) ua.onclick = () => { const g = steps[i].alt; keepPlace(() => { steps.filter(x => (partnerOf(steps, x) || {}).alt === g).forEach(x => delete x.withId); steps.filter(x => x.alt === g).forEach(x => delete x.alt); }); };
+    const uw = $('[data-unwith]', li); if (uw) uw.onclick = () => keepPlace(() => { delete steps[i].withId; });
     $$('[data-mv]', li).forEach(b => b.onclick = () => { const j = i + +b.dataset.mv; if (j < 0 || j >= steps.length) return; keepPlace(() => { [steps[i], steps[j]] = [steps[j], steps[i]]; }); });
     $('[data-del]', li).onclick = () => { if (!twoTap('del' + i, 'Tap ✕ again to delete')) return; keepPlace(() => steps.splice(i, 1)); };
   });

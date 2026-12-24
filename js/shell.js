@@ -134,7 +134,7 @@ function openMenu() {
     <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><button class="lk">${esc(s.name)}</button><button class="t" data-et="${i}">${fmt(elapsed(s))} / ${s.min}m<span class="vh"> Set the time for ${esc(s.name)}</span></button></li>`).join('')}</ol>
     <p class="muted small" style="margin:2px 10px 0">Tap a time to set it yourself, e.g. for practice done in another app.</p>
     <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit session</button><button class="ghost" data-r="sessions">Sessions</button>
-      ${altGroups(sess().steps).map(g => { const base = sess().steps, ms = base.filter(x => x.alt === g), i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length]; return `<button class="ghost small" data-swap="${g}">${esc(nx.name)} instead today</button>`; }).join('')}</div>
+      ${altGroups(sess().steps).map(g => { const base = sess().steps, ms = base.filter(x => x.alt === g), i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length]; return `<button class="ghost small" data-swap="${g}">${esc(altName(base, nx))} instead today</button>`; }).join('')}</div>
     ${state.sessions.length > 1 ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Session today</span>${sessPick('mn-plan')}</div>` : ''}
     ${state.steps.some(x => x.kind === 'scalevar') ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Scale variation today</span><div class="seg-ctl" id="mn-sv">${SV_ORDER.map(p => `<button data-v="${p}" ${sel(state.day.svPat === p)}>${S.VARIATIONS[p].label.replace('Broken ', '')}</button>`).join('')}</div></div>` : ''}
     ${state.steps.some(x => x.kind === 'scales' && x.split) ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Core scales today</span><div class="seg-ctl" id="mn-ab">${['A', 'B'].map(v => `<button data-v="${v}" ${sel((state.day.coreAB || 'A') === v)}>Day ${v}</button>`).join('')}</div></div>` : ''}
@@ -147,7 +147,7 @@ function openMenu() {
   $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); editTime(b.closest('li'), state.steps[+b.dataset.et]); });
   const svB = $('#mn-sv', m); if (svB) svB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.svPat = b.dataset.v; state.day.svSc = null; save(); if (curStep() && curStep().kind === 'scalevar') go('practice'); openMenu(); };
   const abB = $('#mn-ab', m); if (abB) abB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.coreAB = b.dataset.v; state.day.scales = { i: 0, done: {} }; state.day.coreReview = null; save(); if (curStep() && curStep().kind === 'scales') go('practice'); openMenu(); };
-  $$('[data-swap]', m).forEach(b => b.onclick = () => { stopStepAudio(); swapAlt(b.dataset.swap); toast(`${curStep().name} today`); go('practice'); });
+  $$('[data-swap]', m).forEach(b => b.onclick = () => { stopStepAudio(); const nx = swapAlt(b.dataset.swap); toast(`${altName(sess().steps, nx)} today`); go('practice'); });
   bindSessPick('mn-plan', m, openMenu);
 }
 // set a section's time by hand: minutes (and optionally seconds), and whether it's done
