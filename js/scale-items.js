@@ -36,10 +36,10 @@ function scaleItems() {
   const key = S.bestSpelling(kow, false);
   const st = route === 'practice' && state.day && curStep(), only = st && st.kind === 'scales' && st.scaleTypes;
   const ref = t => state.scaleList.find(y => y.type === t) || { type: t, oct: 2 };
-  // scale variations: the major and a minor (melodic on days 1 and 3, harmonic on 2 and 4) in today's pattern
+  // scale variations: the major and/or a minor (melodic for thirds and groups of 3, harmonic for the others) in today's pattern
   if (st && st.kind === 'scalevar') {
     const pat = state.day.svPat || SV_ORDER[0], minor = pat === '3rds' || pat === '3note' ? 'melodic' : 'harmonic', V = S.VARIATIONS[pat];
-    const out = ['major', minor].map(t => { const it = itemOf({ type: t, ...svScale(t) }, key); return { ...it, pat, short: (t === 'major' ? 'Major ' : t === 'melodic' ? 'Mel. min ' : 'Harm. min ') + V.label.replace('Broken ', '').replace('3-note groups', 'groups of 3'), label: it.label + ', ' + V.label.toLowerCase() }; });
+    const out = (svShort(st) ? [svMinor(pat) ? minor : 'major'] : ['major', minor]).map(t => { const it = itemOf({ type: t, ...svScale(t) }, key); return { ...it, pat, short: (t === 'major' ? 'Major ' : t === 'melodic' ? 'Mel. min ' : 'Harm. min ') + V.label.replace('Broken ', '').replace('3-note groups', 'groups of 3'), label: it.label + ', ' + V.label.toLowerCase() }; });
     const dr = state.day.svDrill;
     if (dr) { const it = itemOf({ ...ref(dr.type), oct: dr.oct, start: dr.start }, key); out.unshift({ ...it, drill: dr, short: 'Drill: ' + (SHORT[dr.type] || typeLabel(dr.type)).toLowerCase(), label: 'From ' + it.label }); }
     return out;

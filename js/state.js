@@ -99,6 +99,17 @@ state.mainSession = 'main';
 delete state.routine; delete state.satSteps; delete state.satOn;
 }
 state.sessions.forEach(x => { x.days = x.days || []; x.steps.forEach(s => { if (!KINDS[s.kind]) s.kind = 'plain'; }); });
+// More of the routine goes to the main piece: five minutes each from vibrato/finger work, scale variations and older pieces.
+if (!state.mainPieceV) {
+  const R = (state.sessions.find(x => x.id === state.mainSession) || state.sessions[0]).steps, ps = R.filter(x => x.kind === 'pieces'), sv = R.find(x => x.kind === 'scalevar');
+  if (sv && ps.length > 1) {
+    const cut = x => { const c = Math.max(0, Math.min(5, x.min - 5)); x.min -= c; return c; };
+    let got = cut(sv) + cut(ps[ps.length - 1]);
+    const vib = R.filter(x => x.kind === 'vibrato' || x.kind === 'fingers').map(cut); got += Math.max(0, ...vib);   // the two take turns, so that's one five minutes
+    ps[0].min += got;
+  }
+  state.mainPieceV = 1;
+}
 // piece lists became notes, kept per step: a step's old pieces become its first notes
 if (!state.pieceNotes) {
   state.pieceNotes = {};
@@ -141,6 +152,10 @@ function schedPick(sc, v) {
   }
   return best || { ab: oa[0] || 'A', sv: os[0] || SV_ORDER[0], fw: of[0] };
 }
+// In 15 minutes or less there's a drill and one variation; with more, both the major and the minor. When it's one, each
+// pattern swaps between major and minor from one time to the next, so over eight days it's half and half.
+const svShort = st => st.min <= 15;
+const svMinor = pat => { const m = (state.sv.minor || {})[pat]; return m != null ? m : pat === '4ths' || pat === '3note'; };
 function schedState() { return (state.sched = Object.assign({ round: {}, last: {}, streak: {}, hist: [] }, state.sched)); }
 function schedPlan() {
   const d = state.day, sc = schedState();
@@ -154,6 +169,7 @@ function schedCommit(prev, did) {
   const split = steps.some(x => x.kind === 'scales' && x.split);
   const ab = prev.coreAB && split && did('scales') ? prev.coreAB : null, sv = prev.svPat && did('scalevar') ? prev.svPat : null, fw = v === 'fingers' && prev.fwDrill && did('fingers') ? prev.fwDrill : null;
   put('ab', ab); put('sv', sv); put('fw', fw);
+  if (sv && svShort(steps.find(x => x.kind === 'scalevar'))) (state.sv.minor = state.sv.minor || {})[sv] = !svMinor(sv);   // the other of major and minor next time
   if (ab || sv || fw) { sc.hist.push({ v, ab, sv, fw }); sc.hist = sc.hist.slice(-40); }
 }
 const CORE_AB = { A: ['major', 'melodic', 'arpMajor', 'arpDom7'], B: ['harmonic', 'arpMinor', 'arpDim7'] };

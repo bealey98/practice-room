@@ -101,25 +101,38 @@ function troubleSpots(D) {
 /* The day's drill, for the scale variations: the phrase from your regular scales that has been giving the most
    trouble in the key of the week. The worst trouble spot if there is one; otherwise the least accurate note of the last
    few runs, if it's off by 8¢ or more on average. The one drilled last time counts for less, so a close second gets
-   its turn. Chosen when the section is first opened (after that day's scales) and kept for the day. */
+   its turn. If nothing is off by that much, the note furthest out, however little; with no runs in this key yet, the
+   first shift of the scale. So there's always one. Chosen when the section is first opened (after that day's scales) and kept for the day. */
 function pickDrill() {
-  const key = S.bestSpelling(state.settings.keyOfWeek, false), cands = [];
+  const key = S.bestSpelling(state.settings.keyOfWeek, false), cands = [], mild = [];
   for (const x of state.scaleList) {
     const it = itemOf(x, key), D = getScale(it.tonic, it.type, it.oct, it.start), rec = (state.scaleStats || {})[D.skey]; if (!rec) continue;
     const base = { type: it.type, oct: D.oct, start: D.start, skey: D.skey }, n = D.notes.length;
     for (const sp of troubleSpots(D)) cands.push({ ...base, a: sp.a, b: sp.b, dep: sp.dep, land: sp.land, text: sp.text, sev: 1000 + sp.sev, spot: true });
-    const runs = rec.runs.filter(r => r.dev.length === n).slice(-5); if (runs.length < 2) continue;
+    const runs = rec.runs.filter(r => r.dev.length === n).slice(-5), few = Math.min(2, runs.length); if (!few) continue;
     let w = null;
-    for (let i = 1; i < n; i++) { if (isOpen(D, i)) continue; const v = runs.map(r => r.dev[i]).filter(q => q != null); if (v.length < 2) continue; const m = v.reduce((a, q) => a + Math.min(60, Math.abs(q)), 0) / v.length; if (!w || m > w.m) w = { i, m }; }
-    if (w && w.m >= 8) cands.push({ ...base, a: w.i - 1, b: w.i, dep: w.i - 1, land: w.i, sev: w.m, text: `${noteName(D.notes[w.i])} has been the least accurate note here lately: about ${Math.round(w.m)}¢ out on average.` });
+    for (let i = 1; i < n; i++) { if (isOpen(D, i)) continue; const v = runs.map(r => r.dev[i]).filter(q => q != null); if (v.length < few) continue; const m = v.reduce((a, q) => a + Math.min(60, Math.abs(q)), 0) / v.length; if (!w || m > w.m) w = { i, m }; }
+    if (!w) continue;
+    const c = { ...base, a: w.i - 1, b: w.i, dep: w.i - 1, land: w.i, sev: w.m }, nm = noteName(D.notes[w.i]), by = `about ${Math.round(w.m)}¢ out`;
+    if (few > 1 && w.m >= 8) cands.push({ ...c, text: `${nm} has been the least accurate note here lately: ${by} on average.` });
+    else mild.push({ ...c, text: few > 1 ? `Nothing here is far out. ${nm} is the least accurate note lately: ${by} on average.` : `${nm} was the least accurate note last time: ${by}.` });
   }
   const last = state.sv.lastDrill, sc = c => (c.sev % 1000) * (last === c.skey + '@' + c.land ? 0.6 : 1) + (c.spot ? 1000 : 0);
+  if (!cands.length) cands.push(...mild);
   cands.sort((p, q) => sc(q) - sc(p));
-  const c = cands[0]; if (!c) return null;
+  const c = cands[0] || firstShift(key); if (!c) return null;
   // at least four notes, so there's a run-up and somewhere to go
   const n = getScale(itemOf(state.scaleList.find(x => x.type === c.type), key).tonic, c.type, c.oct, c.start).notes.length;
   let { a, b } = c; b = Math.min(n - 1, b + 1); while (b - a < 3 && (a > 0 || b < n - 1)) { if (a > 0) a--; else b++; }
   return { type: c.type, oct: c.oct, start: c.start, a, b, dep: c.dep, land: c.land, text: c.text, id: c.skey + '@' + c.land, done: {} };
+}
+// for a key with nothing played in it yet: the first shift on the way up (or the last step to the top, if there's none)
+function firstShift(key) {
+  const x = state.scaleList.find(y => y.type === 'major') || state.scaleList[0]; if (!x) return null;
+  const it = itemOf(x, key), D = getScale(it.tonic, it.type, it.oct, it.start), st = D.chosen.result.states, top = D.notes.reduce((a, n, i) => n.midi > D.notes[a].midi ? i : a, 0);
+  let i = 1; while (i < top && st[i].pos <= st[i - 1].pos) i++;
+  const shift = st[i].pos > st[i - 1].pos;
+  return { type: it.type, oct: D.oct, start: D.start, skey: D.skey, a: i - 1, b: i, dep: i - 1, land: i, sev: 0, text: `Nothing recorded in this key yet, so here’s ${shift ? 'the first shift' : 'the step to the top'}: ${noteName(D.notes[i - 1])} to ${noteName(D.notes[i])}.` };
 }
 // the drill as something the scale step can show and run: a slice of the parent scale, with its fingering
 function getDrill(it) {

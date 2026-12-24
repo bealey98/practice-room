@@ -1,6 +1,6 @@
 /* Practice Room: Small helpers, icons, and the fixed data the app is built from. */
 'use strict';
-const VERSION = 39;   // set by tools/release.mjs
+const VERSION = 40;   // set by tools/release.mjs
 const S = window.Scales, A = window.Audio2;
 const $ = (q, el = document) => el.querySelector(q);
 const $$ = (q, el = document) => [...el.querySelectorAll(q)];

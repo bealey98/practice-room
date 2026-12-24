@@ -96,9 +96,20 @@ await test('saved variation history and fingerings move with their notes', async
 });
 await test('scale variations keep their own octaves', async () => {
   const p = await open(), pick = async o => { await p.click('#m-scales .more'); await p.click(`[data-k=oct] [data-v="${o}"]`); }, title = () => p.innerText('.navrow b');
-  await p.evaluate(() => { __app.state.day.coreAB = 'A'; }); await step(p, 'scalevar'); await p.click('.check li:nth-child(2)'); ok(/2 oct/.test(await title()), 'start', await title()); await pick(1); ok(/1 oct/.test(await title()), 'changed', await title());
+  await p.evaluate(() => { __app.state.day.coreAB = 'A'; __app.state.day.svPat = '3rds'; }); await step(p, 'scalevar'); await p.click('.check li:nth-child(2)'); ok(/2 oct/.test(await title()), 'start', await title()); await pick(1); ok(/1 oct/.test(await title()), 'changed', await title());
   await step(p, 'scales'); ok(/2 oct/.test(await title()), 'main scale moved too', await title()); await pick(3); ok(/3 oct/.test(await title()), 'main', await title());
   await step(p, 'scalevar'); ok(/1 oct/.test(await title()), 'variation moved too', await title()); await p.reload(); await p.waitForFunction(() => window.__app); ok(await p.evaluate(() => __app.state.sv.scales.major.oct) === 1, 'kept'); await p.context().close();
+});
+await test('the main piece has 35 minutes; scale variations are a drill and one variation, half major and half minor', async () => {
+  let p = await open(); const m = await p.evaluate(() => __app.state.sessions[0].steps.map(x => x.name + ' ' + x.min).join()); await p.context().close();
+  ok(m === 'Open strings and tone 8,Trills 5,Vibrato 5,Finger work 5,Core scales and arpeggios 25,Main piece 35,Scale variations 15,Sight-reading 10,Études 20,Older pieces 15', 'minutes', m);
+  let seed = V32; const got = []; for (const d of [21, 22, 23, 24, 25, 28, 29, 30]) { p = await open({ date: `2026-12-${d}T15:00:00Z`, seed }); await step(p, 'scalevar'); const o = await p.evaluate(() => { const s = __app.state; s.steps.forEach(x => { s.day.prog[x.id] = { el: 600, done: false }; }); return [__app.scaleItems().map(x => x.drill ? 'drill' : x.pat + ' ' + x.type), JSON.stringify(s)]; }); ok(o[0].length === 2 && o[0][0] === 'drill', 'items', o[0]); got.push(o[0][1]); seed = o[1]; await p.context().close(); }
+  ok(got.slice().sort().join() === '3note major,3note melodic,3rds major,3rds melodic,4ths harmonic,4ths major,6ths harmonic,6ths major', 'eight days', got);
+  p = await open(); const n = await p.evaluate(() => { __app.state.steps.find(x => x.kind === 'scalevar').min = 20; return 1; }); await step(p, 'scalevar'); ok(n && await p.evaluate(() => __app.scaleItems().length) === 3, 'both in a longer slot'); await p.context().close();
+});
+await test('there is a drill in every key, even one never played', async () => {
+  const p = await open(); for (const k of ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'Db', 'Ab', 'Eb', 'Bb', 'F']) for (const clean of [false, true]) { await p.evaluate(([k, clean]) => { const s = __app.state; s.settings.keyOfWeek = k; s.day.svDrill = null; s.day.svSc = null; if (clean) s.scaleStats = {}; }, [k, clean]); await step(p, 'scalevar'); const d = await p.evaluate(() => __app.state.day.svDrill); ok(d && d.b - d.a >= 3 && d.land > d.a && d.land <= d.b && (!clean || /^Nothing recorded/.test(d.text)), k, d); if (clean && k === 'D') console.log('     ' + d.text); }
+  await p.context().close();
 });
 await test('Saturday gives its vibrato and sight-reading time to the piece, after any day that used the old one', async () => {
   const sat = p => p.evaluate(() => __app.state.sessions.find(x => x.id === 'sat').steps.map(x => x.kind + x.min).join());
