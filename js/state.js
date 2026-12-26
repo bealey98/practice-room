@@ -268,5 +268,10 @@ let saveNow = () => {
 window.addEventListener('pagehide', () => saveNow());
 A.setARef(state.settings.aRef);
 A.Mic.aec = state.settings.aec;
-function applyTheme() { document.documentElement.dataset.theme = state.settings.theme; }
+// Music stand and Eucalyptus, chosen on 26 December; the earlier layout stays as 'classic'
+if (!state.settings.look) { state.settings.look = 'stand'; state.settings.theme = 'eucalyptus'; }
+function applyTheme() {
+  const d = document.documentElement, m = document.querySelector('meta[name=theme-color]'); d.dataset.theme = state.settings.theme; d.dataset.look = state.settings.look;
+  if (m) m.content = getComputedStyle(d).getPropertyValue('--surf').trim() || m.content;
+}
 applyTheme();

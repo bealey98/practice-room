@@ -2,7 +2,7 @@
 import { chromium } from 'playwright'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), site = fs.mkdtempSync(path.join(os.tmpdir(), 'pr-'));
 fs.cpSync(root, site, { recursive: true, filter: f => !/node_modules|\.git$/.test(f) });
-const types = { js: 'text/javascript', html: 'text/html', png: 'image/png', mp3: 'audio/mpeg', webmanifest: 'application/manifest+json' };
+const types = { js: 'text/javascript', css: 'text/css', woff2: 'font/woff2', html: 'text/html', png: 'image/png', mp3: 'audio/mpeg', webmanifest: 'application/manifest+json' };
 const server = http.createServer((q, r) => { const f = path.join(site, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html')); fs.readFile(f, (e, b) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'Content-Type': types[f.split('.').pop()] || 'text/plain' }); r.end(b); } }); });
 await new Promise(res => server.listen(0, res)); const U = `http://localhost:${server.address().port}/`;
 const wav = path.join(site, 'silent.wav'); { const n = 48000 * 20 * 2, b = Buffer.alloc(44 + n); b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(48000, 24); b.writeUInt32LE(96000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n, 40); fs.writeFileSync(wav, b); }
@@ -10,7 +10,7 @@ const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream',
 const errors = []; let failed = 0; const only = process.argv[2];
 const ok = (c, m, x) => { if (!c) throw new Error(m + (x === undefined ? '' : ': ' + JSON.stringify(x))); };
 const KEY = 'practice-room.v2', V32 = fs.readFileSync(path.join(root, 'tests/fixtures/state-v32.json'), 'utf8');
-async function test(name, fn) { if (only && !name.includes(only)) return; const n = errors.length; try { await fn(); ok(errors.length === n, 'page errors', errors.slice(n)); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + e.message.split('\n').slice(0, 4).join('\n     ')); } }
+async function test(name, fn) { if (only && !name.includes(only)) return; const n = errors.length; try { await fn(); ok(errors.length === n, 'page errors', errors.slice(n)); console.log('ok   ' + name); } catch (e) { failed++; console.log('FAIL ' + name + '\n     ' + e.message.split("\n").slice(0, 14).join('\n     ')); } }
 async function open({ date = '2026-12-21T15:00:00Z', seed = V32, viewport = { width: 1280, height: 800 }, sw = false } = {}) {
   const c = await browser.newContext({ viewport, serviceWorkers: sw ? 'allow' : 'block', acceptDownloads: true }); await c.grantPermissions(['microphone']);
   const p = await c.newPage(); p.on('pageerror', e => errors.push(e.message)); if (!sw) { await p.clock.install({ time: new Date(date) }); await p.clock.resume(); }
@@ -111,8 +111,8 @@ await test('trills and vibrato together take turns with finger work, ten minutes
   const names = p => p.evaluate(() => __app.state.steps.slice(0, 4).map(x => x.name).join()), total = p => p.evaluate(() => __app.state.steps.reduce((a, x) => a + x.min, 0));
   let seed = V32; const seen = []; for (const d of [21, 22, 23]) { const p = await open({ date: `2026-12-${d}T15:00:00Z`, seed }); seen.push(await names(p)); ok(await total(p) === 138, 'total', await total(p)); seed = await p.evaluate(() => { const s = __app.state; s.steps.forEach(x => { s.day.prog[x.id] = { el: 600, done: false }; }); return JSON.stringify(s); }); await p.context().close(); }
   const F = 'Open strings and tone,Finger work,Core scales and arpeggios,Main piece', V = 'Open strings and tone,Trills,Vibrato,Core scales and arpeggios'; ok(seen.join('|') === [F, V, F].join('|'), 'turns', seen);
-  const p = await open(); await step(p, 'fingers'); await p.evaluate(() => __app.openMenu()); ok(/Trills and vibrato instead today/.test(await p.innerText('#menu')), 'label'); await p.click('[data-swap]'); ok(await names(p) === V && await p.evaluate(() => __app.state.steps[__app.state.day.idx].name) === 'Trills', 'swapped');
-  await p.evaluate(() => { const s = __app.state; s.day.prog[s.steps[1].id] = { el: 120, done: true }; __app.openMenu(); }); await p.click('[data-swap]'); ok(/Trills,Finger work/.test(await names(p)), 'practised trills stay in the day', await names(p));
+  const p = await open(); await step(p, 'fingers'); await p.evaluate(() => __app.openMenu()); await p.click('.dw-opts summary'); ok(/Trills and vibrato instead today/.test(await p.innerText('#menu')), 'label'); await p.click('[data-swap]'); ok(await names(p) === V && await p.evaluate(() => __app.state.steps[__app.state.day.idx].name) === 'Trills', 'swapped');
+  await p.evaluate(() => { const s = __app.state; s.day.prog[s.steps[1].id] = { el: 120, done: true }; __app.openMenu(); }); await p.click('.dw-opts summary'); await p.click('[data-swap]'); ok(/Trills,Finger work/.test(await names(p)), 'practised trills stay in the day', await names(p));
   await p.evaluate(() => { __app.state.day.prog = {}; __app.go('edit'); }); ok(/2h 18m/.test(await p.innerText('#ed-total')), 'edit total', await p.innerText('#ed-total')); const t = await p.innerText('.editlist'); ok(/Only on days with Vibrato/.test(t) && /Alternates day by day with Trills and vibrato/.test(t), 'edit text');
   await p.click('[data-unwith]'); ok(/2h 23m/.test(await p.innerText('#ed-total')), 'every day', await p.innerText('#ed-total')); await p.context().close();
   // an update part-way through a day keeps your place
@@ -174,7 +174,7 @@ await test('updates apply between practices, and can be undone', async () => {
 });
 await test('accessibility: no serious problems on any screen, and the keyboard works', async () => {
   const axe = fs.readFileSync(path.join(root, 'node_modules/axe-core/axe.min.js'), 'utf8'), bad = {};
-  for (const theme of ['dark', 'light']) {
+  for (const theme of ['eucalyptus', 'dark', 'light']) {
     const p = await open(); await p.addScriptTag({ content: axe }); await p.evaluate(t => { document.documentElement.dataset.theme = t; }, theme);
     const scan = async n => { await p.waitForTimeout(150); const v = await p.evaluate(() => axe.run(document, { resultTypes: ['violations'] }).then(r => r.violations.filter(x => /serious|critical/.test(x.impact)).map(x => x.id + ' ' + x.nodes.slice(0, 2).map(q => q.target.join(' ') + ' ' + ((q.any[0] || {}).message || '').slice(0, 110)).join(' | ')))); if (v.length) bad[theme + ' ' + n] = v; };
     for (const k of ['tone', 'fingers', 'scales', 'scalevar', 'pieces', 'sight', 'study']) { if (await p.evaluate(q => __app.state.steps.some(x => x.kind === q), k)) { await step(p, k); await scan(k); } }
@@ -183,5 +183,41 @@ await test('accessibility: no serious problems on any screen, and the keyboard w
     await p.context().close();
   }
   ok(!Object.keys(bad).length, 'axe', bad);
+});
+const measure = p => p.evaluate(() => {
+  const C = document.querySelector('#content'), S = C.querySelector('.stage'), m = C.querySelector('.maincol'), mb = m.getBoundingClientRect(), cb = C.getBoundingClientRect(), sd = C.querySelector('.side'), sb = sd && sd.getBoundingClientRect(), bad = [];
+  C.querySelectorAll('button,select,input,svg,h2,p,li,canvas,.res,.bpm').forEach(e => { if (e.closest('.adv,.spot')) return; const q = e.getBoundingClientRect(); if (!q.width || !q.height) return; const box = m.contains(e) ? mb : sb; if (q.right > innerWidth + 1 || q.left < -1 || q.bottom > cb.bottom + 1 || q.bottom > box.bottom + 2 || q.top < cb.top - 1) bad.push(e.id || e.className.baseVal || e.className || e.tagName); });
+  const M = (m.querySelector('.fm') || {})._music; return { bad: bad.slice(0, 4), scroll: S.scrollHeight > S.clientHeight + 1 || C.scrollHeight > C.clientHeight + 1 || m.classList.contains('scr'), z: M && M.z, L: M && M.L, tr: (sd && sd.querySelector('.fig') || { clientHeight: 0 }).clientHeight };
+});
+await test('nothing on a practice screen or in the menu needs scrolling, either way up', async () => {
+  for (const [w, h] of [[1280, 800], [800, 1280], [1280, 690], [1024, 600], [600, 1024], [390, 844], [360, 640], [844, 390]]) {
+    const p = await open({ viewport: { width: w, height: h } }); await quietMic(p);
+    for (const [k, i, all] of [['tone'], ['tone', 0, 1], ['fingers', 0, 1], ['scales'], ['scales', 1, 1], ['scalevar', 0, 1], ['scalevar', 1, 1], ['sight', 0, 1], ['pieces', 0, 1], ['vibrato', 0, 1]]) {
+      await p.evaluate(([k, i, all]) => { const s = __app.state, d = s.day; if (k === 'vibrato' || k === 'fingers') d.alt.vib = s.sessions[0].steps.find(x => x.kind === k).id; const st = s.steps.find(x => x.kind === k); s.stepTools[st.id] = all ? { trace: true, drone: true, metro: true } : {}; s.sight.grade = 7; s.sight.idx[7] = 3; d.toneMode = all ? 'shapes' : 'long'; s.settings.toneLive = true; s.pieceNotes[st.id] = [1, 2, 3, 4].map(j => ({ id: 'n' + j, text: 'Bars 1–16: keep the bow slow and near the bridge' })); }, [k, i, all]);
+      await step(p, k); if (i) { await p.click(`.check li:nth-child(${i + 1}) .lk`); } await p.waitForTimeout(60); const r = await measure(p); ok(!r.bad.length && !r.scroll && (!r.tr || r.tr > 60), `${k} ${i || 0}${all ? ' with every tool' : ''} at ${w}×${h}`, r);
+    }
+    await p.evaluate(() => __app.openMenu()); await p.waitForTimeout(250); const over = () => p.evaluate(() => { const d = document.querySelector('.drawer'), l = d.querySelector('.mlist'); return d.scrollHeight > d.clientHeight + 1 || l.scrollHeight > l.clientHeight + 1 || d.getBoundingClientRect().bottom > innerHeight + 1; });
+    ok(!await over(), `menu at ${w}×${h}`); await p.click('.dw-opts summary'); await p.waitForTimeout(50); ok(!await over(), `menu options at ${w}×${h}`); await p.context().close();
+  }
+});
+await test('zooming the music: buttons and pinch, up to what fits, remembered for each way up', async () => {
+  const p = await open(); await p.evaluate(() => { const s = __app.state; s.settings.autoFull = false; s.stepTools[s.steps.find(x => x.kind === 'scalevar').id] = { trace: true, drone: true }; }); await step(p, 'scalevar'); await p.click('.check li:nth-child(2) .lk'); await quietMic(p); const a = await measure(p);
+  await p.click('[data-zoom="-1"]'); await p.click('[data-zoom="-1"]'); const b = await measure(p); ok(b.z < a.z * 0.8 && b.tr > a.tr, 'smaller gives the trace room', [a, b]);
+  await p.click('[data-zoom="0"]'); const c = await measure(p); ok(Math.abs(c.z / a.z - 1) < 0.04, 'back to fit', [a, c]);
+  for (let i = 0; i < 12 && await p.evaluate(() => !document.querySelector('[data-zoom="1"]').disabled); i++) await p.click('[data-zoom="1"]'); const d = await measure(p); ok(d.z > a.z && !d.bad.length && !d.scroll && d.tr > 90, 'as big as fits', [a, d]);
+  await p.setViewportSize({ width: 800, height: 1280 }); await p.waitForTimeout(150); const e = await measure(p); ok(!e.bad.length && !e.scroll && await p.evaluate(() => document.querySelector('[data-zoom="0"]').hidden), 'portrait has its own size', e);
+  const pinch = (from, to) => p.evaluate(([from, to]) => { const el = document.querySelector('.fm svg'), r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, ev = (n, g) => { const t = [-g, g].map((q, i) => new Touch({ identifier: i, target: el, clientX: x + q / 2, clientY: y })); el.dispatchEvent(new TouchEvent(n, { bubbles: true, cancelable: true, touches: n === 'touchend' ? [] : t, changedTouches: t })); }; ev('touchstart', from); ev('touchmove', to); ev('touchend', to); }, [from, to]);
+  await pinch(300, 200); const f = await measure(p); ok(Math.abs(f.z / e.z - 2 / 3) < 0.08, 'pinched in', [e, f]);
+  await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(150); const g = await measure(p); ok(Math.abs(g.z - d.z) < 0.03, 'landscape remembered', [d, g]); await p.context().close();
+});
+await test('a run carries on when the tablet is turned, and keeps its marks when the music is resized', async () => {
+  const p = await open(); await p.evaluate(() => { const s = __app.state; s.day.checked = new Proxy({}, { get: () => true }); s.settings.signs = true; s.settings.autoFull = false; s.settings.traceTuning = 'et'; s.stepTools[s.steps.find(x => x.kind === 'scales').id] = { trace: true, drone: true }; }); await step(p, 'scales'); await quietMic(p);
+  await p.click('#pa-go'); await p.waitForFunction(() => __app.paGuide); const run = playRun(p, { bend: { 4: 30, 9: -28 } }); await p.waitForTimeout(2500); await p.setViewportSize({ width: 800, height: 1280 }); const mid = await p.evaluate(() => document.querySelector('.running') && document.querySelectorAll('.pa-cur').length); ok(mid === 1, 'still going', mid);
+  ok(/%/.test(await run), 'graded'); await p.waitForTimeout(100); const marks = () => p.evaluate(() => [[...document.querySelectorAll('.fm .abcjs-note')].map(e => e.style.color).join('|'), [...document.querySelectorAll('.sign-mark')].map(e => e.textContent).join('')]); const a = await marks(); ok(/rgb/.test(a[0]) && /[▲▼]/.test(a[1]), 'marks', a); let m = await measure(p); ok(!m.bad.length && !m.scroll, 'result fits', m);
+  await p.click('[data-zoom="-1"]'); const b = await marks(); ok(a.join() === b.join(), 'kept', [a, b]); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(150); const c = await marks(); ok(a.join() === c.join(), 'kept after turning', [a, c]); m = await measure(p); ok(!m.bad.length && !m.scroll, 'fits after turning', m); await p.context().close();
+});
+await test('options open as a card and close with a tap elsewhere; the classic layout is still there', async () => {
+  const p = await open(); await step(p, 'scales'); await p.click('#m-scales .more'); ok(await p.isVisible('.adv'), 'open'); const m = await measure(p); ok(!m.bad.length && !m.scroll, 'fits', m); await p.mouse.click(400, 300); ok(!await p.$('.adv'), 'closed');
+  await p.evaluate(() => __app.go('settings')); await p.click('#st-look [data-v=classic]'); for (const k of ['scales', 'sight', 'fingers', 'tone', 'pieces']) await step(p, k); await step(p, 'scales'); ok(await p.evaluate(() => !document.querySelector('.stand') && document.querySelector('.staged .maincol #sc-score svg') && getComputedStyle(document.querySelector('.zoomer')).display === 'none'), 'classic'); await p.evaluate(() => __app.openMenu()); ok(await p.isVisible('.dw-in') && !await p.isVisible('.dw-top'), 'classic menu'); await p.context().close();
 });
 await browser.close(); server.close(); fs.rmSync(site, { recursive: true, force: true }); console.log(failed ? failed + ' failed' : 'all passed'); process.exit(failed ? 1 : 0);

@@ -42,7 +42,7 @@ function mountScalesStep(el, ctx, st) {
     if (route === 'practice') D.bow = bowFor(it);
     const tgt = targetOf2(it), bests = state.day.best || {}, best = bests[D.skey];
     const checked = state.day.checked[D.skey];
-    el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
+    el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>${ZOOMER}
       <div class="scales pills">${pills(items, sc, bests)}
       <div><div class="score" id="sc-score" style="position:relative"></div>
         <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct${D.bow ? `<span class="muted" style="font-weight:400"> · ${BOW_LABEL[D.bow]}</span>` : ''}</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
@@ -51,6 +51,7 @@ function mountScalesStep(el, ctx, st) {
           <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${['', 'One note', 'Two notes', 'Three notes'][npbOf(it)]} to a beat at the target is full speed.` : 'First, an untimed Check run: hold each note within ' + TOL() + '¢ to move on, taking as long as you like. Replay an earlier note to go back to it.'}</span>
           <span class="small" id="pa-best">${bestHtml(best)}</span></div>
         ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
+    $('#sc-score', el)._after = refreshSpots;
     drawScore($('#sc-score', el), D, draw);
     refreshSpots();
     $('.more', el).onclick = () => { opts = !opts; draw(); };
@@ -82,7 +83,7 @@ function mountScalesStep(el, ctx, st) {
   const STAGES = [['drill', 'Landing drill', 'just the jump that goes wrong'], ['step', 'Step through', 'each note held in tune, untimed'], ['loop', 'Loop slowly', 'in time, getting faster']];
   function drawDrill(items, sc, last, allDone) {
     const dr = it.drill;
-    el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
+    el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>${ZOOMER}
       <div class="scales pills">${pills(items, sc, state.day.best || {})}
       <div><p style="margin:10px 0 0">${esc(dr.text)}</p>
         <div class="score" id="sc-score" style="position:relative"></div>
@@ -112,7 +113,8 @@ function mountScalesStep(el, ctx, st) {
     // placed in the panel (not the stave box, which clips) just under the underline
     const r = g.getBoundingClientRect(), br = el.getBoundingClientRect();
     const pop = document.createElement('div'); pop.className = 'spot-pop'; pop.dataset.k = g.dataset.k;
-    pop.style.top = (r.bottom - br.top + el.scrollTop + 4) + 'px'; pop.style.left = clamp(r.left - br.left, 8, Math.max(8, br.width - 352)) + 'px';
+    const z = el.offsetWidth ? br.width / el.offsetWidth : 1;   // the panel may be shown smaller to fit
+    pop.style.top = ((r.bottom - br.top) / z + el.scrollTop + 4) + 'px'; pop.style.left = clamp((r.left - br.left) / z, 8, Math.max(8, br.width / z - 352)) + 'px';
     pop.innerHTML = `<div>${esc(sp.text)}</div><div class="row" style="margin-top:8px;flex-wrap:wrap;gap:6px">
       <button class="primary" data-x="step">Step through</button><button data-x="loop">Loop slowly</button><button data-x="drill">Landing drill</button><button class="ghost" data-x="hide">Hide today</button><button class="ghost icon" data-x="close" aria-label="Close">×</button></div>`;
     el.appendChild(pop);
@@ -420,6 +422,7 @@ function mountScalesStep(el, ctx, st) {
       save(); drawEdit();
     });
     $('#se-done', el).onclick = () => { draw(); restartDrone(); };
+    fitScreen();
   };
   draw();
 }

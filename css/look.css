@@ -1,0 +1,153 @@
+/* The Music stand layout, and the Eucalyptus colours (which also work with the Classic layout). */
+@font-face{font-family:Figtree;src:url(../fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
+/* ---- Eucalyptus: a muted mid-green, low glare ---- */
+:root[data-theme=eucalyptus]{color-scheme:light;
+  --bg:#b4c0b4;--surf:#c6d0c4;--surf2:#b3bfb2;--surf3:#93a394;--ink:#142019;--mute:#34423a;--line:#9dac9e;--field:#d3dbd0;
+  --acc:#1d5843;--acc-bg:#1d5843;--acc-ink:#eef4ec;--good:#125a39;--done-ink:#fff;--warn:#6a4000;--bad:#a81a14;--flat:#4a2fae;--sharp:#8a3d00;--cur:#0067a8;
+  --timer-ok:#142019;--shadow:0 12px 30px #1420193d}
+[data-theme=eucalyptus] .next,[data-theme=eucalyptus] .seg-ctl button.on,[data-theme=eucalyptus] .dbtn.on{color:var(--acc-ink)}
+[data-theme=eucalyptus] .hero,[data-theme=eucalyptus] .content>.tuner{--surf2:var(--surf)}
+[data-theme=eucalyptus] .sw .k::after{background:#eef4ec}
+[data-theme=eucalyptus] .tracep .fig,[data-theme=eucalyptus] .tracep .blindmsg{background:var(--field)}
+[data-theme=eucalyptus] .check .gb{color:#fff}
+.score g.pa-cur{color:var(--cur,var(--acc))}
+
+/* ---- Music stand ---- */
+[data-look=stand] body{font-family:Figtree,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+[data-look=stand] .top{background:var(--surf);padding:4px 20px 6px;min-height:56px}
+[data-look=stand] .prog{height:4px}
+[data-look=stand] .dock{background:transparent;padding:4px 20px 8px;flex-wrap:nowrap}
+[data-look=stand] .dock .tt{display:none}
+[data-look=stand] .dock .sw{background:transparent}
+[data-look=stand] .content.stand{padding:0;gap:0;overflow:hidden}
+.stand .stage{flex-direction:column;gap:0;min-height:0}
+.stand .maincol{flex:none;overflow:visible;gap:0;position:relative;z-index:2;background:var(--surf);border-radius:0 0 40px 40px}
+.stand .maincol.grow{flex:1;min-height:0}
+.stand .maincol.grow>.panel.fill,.stand .maincol.grow>.panel.hero{flex:1;min-height:0}
+.stand .maincol.scr{overflow:auto}
+.stand .maincol.msr{flex:none}
+.stand .maincol>.note{padding:6px 36px 0}
+.stand .maincol>.panel{background:transparent;border-radius:0;padding:10px 36px 16px}
+.stand .panel.fill{min-height:0}.stand .maincol.msr>.panel.fill{height:190px}
+.stand .fill .tracep .fig{min-height:0}
+.stand .side{width:auto;flex:1;min-height:0;flex-direction:row;gap:24px;padding:14px 36px 4px;overflow:hidden;align-items:stretch}
+.stand .side{--surf2:var(--surf)}.stand .side .dbtn{border-color:var(--surf3)}
+.stand .side.solo{flex:none}.stand .side.solo .panel{padding-right:48px}.stand .side.solo .more{right:0}
+.stand .side.msr{flex:none}.stand .side.msr #p-trace{height:118px;flex:1}
+.stand .side .panel{background:transparent;padding:0}
+.stand .side #p-trace{flex:1;min-width:0;min-height:0}
+.stand .ctl{flex:none;width:318px;display:flex;flex-direction:column;justify-content:center;gap:14px}
+.stand .solo .ctl{flex:1;width:auto;flex-direction:row;justify-content:space-around;flex-wrap:wrap}
+.stand .side .drone{flex-wrap:nowrap}.stand .side .drone .seg-ctl{flex-wrap:nowrap}.stand .side .drone .seg-ctl button{padding:0 10px;font-size:14px;white-space:nowrap}
+.stand .side .more{top:-4px;right:-6px}
+.stand .side .metro .bpm{font-size:48px}
+.stand .tracep .fig{border-radius:22px}
+.tracep .hud{right:64px}
+/* the trace's buttons stand beside it rather than over it */
+.stand .side .fill .tracep{flex-direction:row-reverse;gap:10px;min-height:0;height:100%}
+.stand .side .tracep .hdr{margin:0;flex-direction:column;flex-wrap:wrap;align-content:flex-start;justify-content:flex-start;gap:6px;flex:none;width:58px}
+.stand .side .tracep .hdr button{min-height:0;height:40px;width:58px;padding:0;font-size:13px;border-radius:20px}
+.stand .side .tracep .hdr select{width:58px;min-height:40px;padding:0 4px}
+.stand .side #p-trace.low .hdr{display:grid;grid-template-columns:54px 54px;width:114px;gap:4px;align-content:start}.stand .side #p-trace.low .hdr button,.stand .side #p-trace.low .hdr select{height:38px;min-height:0;width:54px}
+/* (with a choice of major or minor there are too many to stand beside it) */
+.stand .side .fill .tracep:has(#tr-mode){flex-direction:column!important}.stand .side #p-trace .tracep:has(#tr-mode) .hdr{display:flex;flex-direction:row;flex-wrap:nowrap;width:auto}.stand .side #tr-mode{flex-wrap:nowrap}.stand .side #tr-mode button{width:auto;height:34px;padding:0 9px}
+.stand .maincol.nohelp .help{display:none}
+.stand .side .tracep .hdr>b,.stand .side .tracep .hdr>.grow{display:none}
+/* scales: play on the left, which scale on the right, results in a space kept for them */
+.stand .scales.pills{gap:0}
+.stand .scales.pills .check{margin-right:150px!important}
+.stand .scales.pills>div{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 28px}
+.stand .scales.pills>div>p{flex:1 0 100%}
+.stand .score.fm{flex:1 0 100%;padding:0;min-height:0;touch-action:none}
+.stand .score.fm svg{max-width:none;transform-origin:50% 40%}
+.stand .playrow{flex:1 1 44%;order:1;border:0;margin:0;padding:0}
+.stand .navrow{flex:1 1 40%;order:2;margin:0}
+.stand .playrow .res{min-height:4.5em}
+.stand .playrow #pa-best:empty{display:none}
+.zoomer{display:none}.stand .zoomer{display:inline-flex;align-items:center;font-size:20px}.zoomer .icon{font-size:26px;font-weight:400}.zoomer [data-zoom="0"]{padding:0 8px;font-size:14px}
+.stand #m-scales>.zoomer,.stand #m-fingers>.zoomer{position:absolute;top:8px;right:80px;z-index:1}
+.stand #m-fingers>.zoomer{right:30px}
+.stand #m-scales>.more{top:8px;right:30px}
+.stand #m-scales{padding-top:10px}
+.stand #m-sight h2{font-size:22px}
+.stand #sr-score{margin:4px 0}
+.stand .notes{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.stand .notes li{align-items:flex-start;border-radius:20px}.stand .notes li.editing{grid-column:1/-1}
+.stand .tone svg{max-height:200px;margin:4px 0}.stand .tone h2{font-size:26px}
+.stand .fw-score{margin:4px 0}
+.stand .panel.hero .metro .bpm{font-size:min(230px,30vh,27vw)}
+.stand .panel.hero .metro .play{width:min(150px,20vh,20vw);height:min(150px,20vh,20vw)}
+.stand .panel.hero .metro .nudge button{min-width:min(110px,18vw);min-height:min(72px,11vh);font-size:24px}
+/* a tool's or a scale's options: a card over the page */
+.stand .adv{position:fixed;right:max(16px,2.4vw);bottom:70px;z-index:12;width:min(600px,calc(100vw - 32px));max-height:calc(100dvh - 150px);overflow:auto;margin:0!important;padding:18px 20px;border:1px solid var(--line);border-radius:26px;background:var(--surf);box-shadow:var(--shadow)}
+.stand .adv::before{content:"";position:fixed;inset:0;z-index:-1}
+@media (orientation:portrait){
+  .stand .side{flex-direction:column;gap:12px;padding:12px 24px 4px}
+  .stand .side .fill .tracep{flex-direction:column}
+  .stand .side .tracep .hdr,.stand .side #p-trace.low .hdr{display:flex;flex-direction:row;width:auto;flex-wrap:nowrap}
+  .stand .side.msr #p-trace{height:168px;flex:none}
+  .stand .ctl{width:auto;flex-direction:row;justify-content:space-between;align-items:center;gap:16px}
+  .stand .ctl>.panel{flex:1 1 0}
+  .stand .maincol>.panel{padding:8px 24px 14px}
+  .stand .navrow{flex:1 0 100%;order:1}.stand .playrow{flex:1 0 100%;order:2}
+}
+@media (max-width:640px){
+  [data-look=stand] .top{padding:4px 8px 6px;gap:4px}
+  [data-look=stand] .dock{padding:2px 8px 6px;gap:4px;justify-content:space-around}
+  [data-look=stand] .dock .sw{padding:0 6px;font-size:14px;gap:6px}[data-look=stand] .dock .k{transform:scale(.85)}
+  .stand .maincol{border-radius:0 0 28px 28px}
+  .stand .maincol>.panel{padding:6px 14px 10px!important}
+  .stand .side{padding:10px 14px 2px;gap:8px}
+  .stand .scales.pills .check{margin-right:44px!important;flex-wrap:wrap;overflow:visible}
+  .stand #m-scales>.more{top:4px;right:6px}
+  .stand #m-scales>.zoomer{position:static;display:flex;justify-content:flex-end;height:0;margin:0}.stand #m-scales>.zoomer button{display:none}
+  .stand .playrow,.stand .navrow{flex:1 0 100%}.stand .navrow{order:0}.stand .navrow b{font-size:15px;line-height:1.25}.stand .navrow button{padding:0 12px}
+  .stand .ctl{flex-direction:column;gap:6px;align-items:stretch}.stand .ctl>.panel{flex:none}
+  .stand .side .dbtn{width:48px;height:48px;font-size:19px}.stand .side .drone .lbl{display:none}
+  .stand .side .metro{gap:4px;flex-wrap:nowrap}.stand .side .metro .bpmrow{gap:8px}.stand .side .metro .play{width:46px;height:46px}.stand .side .metro .bpm{font-size:32px}
+  .stand .side .metro .nudge{margin-right:38px;gap:2px}.stand .side .metro .nudge button{padding:0 8px}.stand .side .more{right:0}.stand .solo .ctl{flex-direction:column;flex-wrap:nowrap}
+  .stand .side #tr-mode button{padding:0 6px;font-size:12px}
+}
+/* a phone on its side: tools beside the music, and the switches up in the bar */
+@media (max-height:520px) and (orientation:landscape){
+  [data-look=stand] .app{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr)}
+  [data-look=stand] .content{grid-area:2/1/3/3}[data-look=stand] .top{grid-area:1/1;min-height:48px}[data-look=stand] .dock{grid-area:1/2;background:var(--surf);padding:0 10px 0 0;gap:0}[data-look=stand] .dock[hidden]+*{}
+  [data-look=stand] .dock .k{display:none}[data-look=stand] .dock .sw{padding:0 10px;font-size:13.5px;color:var(--mute)}[data-look=stand] .dock .sw.on{color:var(--ink);font-weight:700;text-decoration:underline;text-underline-offset:5px;text-decoration-thickness:2px}
+  .stand .stage{flex-direction:row;align-items:stretch}.stand .maincol,.stand .maincol.grow{flex:1 1 60%;min-width:0;border-radius:0 0 28px 0}.stand .maincol.msr{flex:1 1 60%;align-self:flex-start}.stand .maincol>.panel{padding:6px 18px 8px}
+  .stand .side,.stand .side.solo{flex:1 1 36%;flex-direction:column;padding:8px 16px;gap:8px}.stand .side.solo .ctl{flex-direction:column;flex-wrap:nowrap}
+  .stand .ctl{width:auto;gap:8px}.stand .side .fill .tracep{flex-direction:column}.stand .side .tracep .hdr,.stand .side #p-trace.low .hdr{display:flex;flex-direction:row;flex-wrap:nowrap;width:auto}.stand .side .tracep .hdr button{height:34px}
+  .stand .side .more{right:0}.stand .navrow{flex:1 0 100%;order:1}.stand .playrow{flex:1 0 100%;order:2;flex-wrap:nowrap}.stand .playrow .res{flex:1 1 220px;min-height:3em}.stand .playrow button,.stand .playrow input{flex:none}
+  .stand #p-metro.hero .nudge{gap:6px}.stand #p-metro.hero .nudge button{min-width:0;padding:0 14px}.stand .side.msr{flex:1 1 36%;height:max-content}.stand .side.msr #p-trace{height:140px;flex:none}
+}
+/* ---- the day list, sliding in from the left ---- */
+.dw-top,.dw-x{display:none}
+[data-look=stand] .menu{background:#0b1a13a0}
+[data-look=stand] .menu .drawer{width:min(400px,92vw);padding:14px 16px;padding-top:max(14px,env(safe-area-inset-top));display:flex;flex-direction:column;gap:10px;overflow:hidden;border-radius:0 32px 32px 0;animation:dw .18s ease-out}
+@keyframes dw{from{transform:translateX(-40px);opacity:.4}}
+@media (prefers-reduced-motion:reduce){[data-look=stand] .menu .drawer{animation:none}}
+[data-theme=eucalyptus][data-look=stand] .menu .drawer{--ink:#f0f6ee;--mute:#c4d8cb;--surf:#1d5843;--surf2:#2b6751;--surf3:#4b8570;--line:#4b8570;--bg:#174a38;--acc:#e3efdc;--acc-bg:#e3efdc;--acc-ink:#143c2e;--good:#e3efdc;--done-ink:#143c2e;--warn:#ffd98a;--bad:#ffb9ab;--timer-ok:#f0f6ee;color:var(--ink)}
+[data-look=stand] .dw-top{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px}
+.dw-tm{background:none;padding:0 4px;text-align:left;font-size:46px;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.02em;white-space:nowrap}.dw-tm small{font-size:15px;font-weight:500;color:var(--mute);letter-spacing:0}.dw-tm svg{width:22px;height:22px;fill:currentColor;margin-left:6px}
+.dw-top .next{background:var(--acc-bg);color:var(--acc-ink)}
+[data-look=stand] .dw-x{display:inline-grid}
+[data-look=stand] .drawer .mlist{flex:0 1 auto;min-height:0;grid-auto-rows:minmax(0,46px);overflow:hidden}
+[data-look=stand] .drawer .mlist:has(.editing){grid-auto-rows:auto}
+[data-look=stand] .drawer .mlist li{min-height:0;padding:0 10px;border-radius:14px}
+[data-look=stand] .drawer .mlist li.editing{padding:8px 10px}
+[data-look=stand] .drawer .mlist li.cur{background:var(--acc-bg);color:var(--acc-ink);font-weight:700}[data-look=stand] .drawer .mlist li.cur .t,[data-look=stand] .drawer .mlist li.cur .n{color:inherit}
+[data-look=stand] .drawer .mlist li.cur.editing{background:var(--surf2);color:var(--ink);font-weight:400}
+[data-look=stand] .drawer .mlist li:not(.cur) .n{border-color:var(--mute)}
+[data-look=stand] .drawer .mlist .lk{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-look=stand] .drawer .tools{margin-top:auto;grid-template-columns:repeat(3,minmax(0,1fr))}
+[data-look=stand] .drawer .tools button{flex-direction:column;justify-content:center;gap:2px;font-size:13px;min-height:56px;padding:4px;border-radius:18px}
+[data-look=stand] .drawer h4{display:none}
+.dw-opts>summary{display:none}
+[data-look=stand] .dw-opts>summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 16px;border-radius:22px;background:var(--surf2);cursor:pointer;font-weight:600;list-style:none}[data-look=stand] .dw-opts>summary::-webkit-details-marker{display:none}
+[data-look=stand] .dw-opts>summary::after{content:"›";font-size:22px;font-weight:400}[data-look=stand] .dw-opts[open]>summary::after{content:"‹"}
+.dw-in{display:grid;gap:14px}[data-look=stand] .dw-in{padding-top:14px}
+[data-look=stand] .drawer:has(.dw-opts[open]) .mlist,[data-look=stand] .drawer:has(.dw-opts[open]) .tools{display:none}
+@media (max-height:520px) and (orientation:landscape){
+  [data-look=stand] .menu .drawer{width:min(760px,96vw);display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;gap:6px 18px;padding:10px 16px}
+  [data-look=stand] .drawer .mlist{grid-area:1/1/5/2;align-content:center}[data-look=stand] .dw-top{grid-area:1/2}[data-look=stand] .drawer>.row{grid-area:2/2}[data-look=stand] .dw-opts{grid-area:3/2}[data-look=stand] .drawer .tools{grid-area:4/2}
+  .dw-tm{font-size:30px}[data-look=stand] .drawer .tools button{min-height:44px}[data-look=stand] .drawer:has(.dw-opts[open]) .dw-opts{grid-area:1/1/5/3}[data-look=stand] .drawer:has(.dw-opts[open])>:is(.dw-top,.row){display:none}[data-look=stand] .dw-in{grid-template-columns:1fr 1fr;align-items:center}
+}

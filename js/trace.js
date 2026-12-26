@@ -197,7 +197,7 @@ function mountTrace(el, o) {
       const xx = x(sec); g.strokeStyle = col.mute; g.globalAlpha = 0.32; g.lineWidth = 1; g.setLineDash([2, 4]);
       g.beginPath(); g.moveTo(xx, 0); g.lineTo(xx, H); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
     }
-    g.font = '13px system-ui,sans-serif'; g.textBaseline = 'middle';
+    const face = getComputedStyle(cv).fontFamily; g.font = '13px ' + face; g.textBaseline = 'middle';
     if (o.vibrato) {
       // zoomed view: one note, ±60 cents, with the metronome's beats as vertical lines
       const recent = data.filter(d => d.midi != null && d.t > tEnd - 1 && d.t <= tEnd);
@@ -293,7 +293,7 @@ function mountTrace(el, o) {
         // the count-in, then a line marking now
         const nx = x(now); g.strokeStyle = col.ink; g.globalAlpha = 0.5; g.lineWidth = 1.5;
         g.beginPath(); g.moveTo(nx, 0); g.lineTo(nx, H); g.stroke(); g.globalAlpha = 1;
-        if (now < G.notes[0].t0 + lag) { g.fillStyle = col.acc; g.font = '600 15px system-ui,sans-serif'; g.fillText('Get ready…', Math.min(nx + 10, W - 150), 16); g.font = '13px system-ui,sans-serif'; }
+        if (now < G.notes[0].t0 + lag) { g.fillStyle = col.acc; g.font = '600 15px ' + face; g.fillText('Get ready…', Math.min(nx + 10, W - 150), 16); g.font = '13px system-ui,sans-serif'; }
         if (G.hush) { g.fillStyle = col.mute; g.fillText('Listening… your pitch shows when the run ends', 8, H - 12); }
       }
     }

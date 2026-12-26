@@ -49,15 +49,18 @@ function mountSight(el, st) {
   const draw = () => {
     const g = sg.grade, list = window.SIGHT[g], i = clamp(sg.idx[g] || 0, 0, list.length - 1), ex = list[i];
     el.innerHTML = `<div class="row"><span class="muted small">Grade</span><div class="seg-ctl" id="sr-g">${Object.keys(window.SIGHT).map(Number).map(v => `<button data-v="${v}" ${sel(v === g)}>${v}</button>`).join('')}</div>
-      <span class="muted small">Piece</span><div class="seg-ctl" id="sr-i">${list.map((x, j) => `<button data-v="${j}" ${sel(j === i)}>${j + 1}${sg.played[g + '-' + j] ? ' ✓' : ''}</button>`).join('')}</div><span class="grow"></span>
+      <span class="muted small">Piece</span><div class="seg-ctl" id="sr-i">${list.map((x, j) => `<button data-v="${j}" ${sel(j === i)}>${j + 1}${sg.played[g + '-' + j] ? ' ✓' : ''}</button>`).join('')}</div><span class="grow"></span>${ZOOMER}
       <span class="muted small">${{ 'q.': '♩.', e: '♪' }[ex.tempo.beat] || '♩'} = ${ex.tempo.bpm}</span></div>
       <h2 style="margin:10px 0 0">${esc(ex.title)}</h2>
       <div class="score" id="sr-score"></div>
       <div class="row"><button id="sr-look">${look ? 'Look: ' + look + ' s' : 'Start 30 s look'}</button><button id="sr-hear" ${playing ? 'disabled' : ''}>${playing ? 'Playing…' : 'Hear it'}</button><span class="grow"></span>
       <button class="primary" id="sr-next">${i < list.length - 1 ? 'Next exercise ›' : 'Done ✓'}</button></div>
-      <p class="muted small" style="margin:6px 0 0">Use the 30 seconds to check the key, time signature and any shifts, try the hardest bar, then play it through without stopping. Listen afterwards, not before.</p>`;
-    const w = $('#sr-score', el).clientWidth || 700;
-    const v = ABCJS.renderAbc($('#sr-score', el), beamAbc(ex.abc), { responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.3 : 1.05, add_classes: true, foregroundColor: 'currentColor', wrap: { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: w > 900 ? 4 : 2 }, paddingtop: 6, paddingbottom: 6 })[0];
+      <p class="muted small help" style="margin:6px 0 0">Use the 30 seconds to check the key, time signature and any shifts, try the hardest bar, then play it through without stopping. Listen afterwards, not before.</p>`;
+    const box = $('#sr-score', el), abc = beamAbc(ex.abc), fit = fitting();
+    if (fit) drawMusic(box, { abc });
+    const w = box.clientWidth || 700;
+    // (when the screen does the sizing, this one is only for "Hear it")
+    const v = ABCJS.renderAbc(fit ? '*' : box, abc, { responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.3 : 1.05, add_classes: true, foregroundColor: 'currentColor', wrap: { minSpacing: 1.6, maxSpacing: 2.8, preferredMeasuresPerLine: w > 900 ? 4 : 2 }, paddingtop: 6, paddingbottom: 6 })[0];
     $('#sr-g', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; sg.grade = +b.dataset.v; save(); draw(); };
     $('#sr-i', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; sg.idx[g] = +b.dataset.v; save(); draw(); };
     $('#sr-next', el).onclick = () => { sg.played[g + '-' + i] = true; logEvent('sight', { grade: g, piece: i }); if (i < list.length - 1) sg.idx[g] = i + 1; else toast('All five done at grade ' + g); save(); draw(); };

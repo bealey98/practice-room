@@ -171,6 +171,6 @@ function markSign(noteEl, sign) {
   if (!noteEl) return; const svg = noteEl.ownerSVGElement; if (!svg) return;
   const b = noteEl.getBBox(), t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
   t.setAttribute('x', b.x + b.width / 2); t.setAttribute('y', b.y + b.height + 14); t.setAttribute('text-anchor', 'middle');
-  t.setAttribute('class', 'sign-mark'); t.setAttribute('font-size', '13'); t.textContent = sign;
+  t.setAttribute('class', 'sign-mark'); t.setAttribute('font-size', '13'); t.textContent = sign; t._n = noteEl;
   noteEl.parentNode.appendChild(t);
 }

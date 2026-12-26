@@ -142,7 +142,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .check li{display:flex;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;cursor:pointer;min-height:44px}
 .check li.cur{background:var(--surf2)}
 .check li .b{width:24px;height:24px;border-radius:7px;border:2px solid var(--line);display:grid;place-items:center;flex:none}
-.check li.done .b{background:var(--good);border-color:var(--good);color:#06240f}
+.check li.done .b{background:var(--good);border-color:var(--good);color:var(--done-ink,#06240f)}
 .check li.done span{color:var(--mute)}
 .score{color:var(--ink);padding:6px 4px;min-height:160px}
 .score svg{max-width:100%}
@@ -170,7 +170,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .mlist li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:10px;align-items:center;padding:8px 10px;border-radius:12px;min-height:46px;cursor:pointer}
 .mlist li.cur{background:var(--surf2)}
 .mlist li .n{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;border:1.5px solid var(--line);color:var(--mute)}
-.mlist li.done .n{background:var(--good);border-color:var(--good);color:#06240f}
+.mlist li.done .n{background:var(--good);border-color:var(--good);color:var(--done-ink,#06240f)}
 .mlist li .t{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums;background:none;border:0;padding:6px 8px;margin:-6px -8px;min-height:0;border-radius:8px;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}
 .mlist li.editing{grid-template-columns:26px minmax(0,1fr) auto;row-gap:8px;background:var(--surf2);cursor:default}
 .mlist li .et{display:flex;align-items:center;gap:4px;font-size:14px;color:var(--mute)}
@@ -193,7 +193,7 @@ textarea{width:100%;min-height:110px;border-radius:12px;border:1px solid var(--l
 .takes li{padding:10px 14px}.takes p{margin:8px 0 12px;font-size:18px;max-width:60ch}
 .takes .lk{padding:8px 0;font-size:17px;font-weight:600}
 .takes .n{width:28px;height:28px;border-radius:50%;border:2px solid var(--line);display:grid;place-items:center;font-size:13px;color:var(--mute)}
-.takes .n.ok{background:var(--good);border-color:var(--good);color:#06240f}
+.takes .n.ok{background:var(--good);border-color:var(--good);color:var(--done-ink,#06240f)}
 .notes{list-style:none;margin:0 0 12px;padding:0;display:grid;gap:8px}
 .notes li{display:flex;align-items:center;gap:4px;background:var(--surf2);border-radius:14px;padding:2px 4px 2px 0}
 .notes li.editing{display:grid;gap:8px;padding:10px}
@@ -273,6 +273,7 @@ input.plain{border:0;background:transparent;padding:0;min-height:30px;width:100%
   .top .title small{display:none}.top .tm{font-size:20px}.top .tm small{display:none}.notes12{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
+<link rel="stylesheet" href="css/look.css">
 </head>
 <body>
 <div class="app">
@@ -295,6 +296,7 @@ input.plain{border:0;background:transparent;padding:0;min-height:30px;width:100%
 <script src="js/day.js"></script>
 <script src="js/shell.js"></script>
 <script src="js/practice.js"></script>
+<script src="js/fit.js"></script>
 <script src="js/tone.js"></script>
 <script src="js/sight-view.js"></script>
 <script src="js/tools.js"></script>

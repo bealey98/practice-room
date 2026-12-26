@@ -107,13 +107,15 @@ function getScale(tonic, type, oct, start, pat) {
 }
 function drawScore(box, D, onEdit) {
   const { abc, spans } = S.toAbc(D.notes, D.chosen.result.states, D.tonic, D.type, { group: D.pat === '3note' ? 3 : 0, slurs: D.bow ? slursOf(D, D.bow) : null });
+  const click = abcElem => { const sc = abcElem && abcElem.startChar; if (sc == null) return; const i = spans.findIndex(s => sc >= s.start && sc < s.end); if (i >= 0 && !D.drill) editFinger(D, i, onEdit); };
+  if (fitting()) { drawMusic(box, { abc, click }); return; }
   const w = box.clientWidth || 700;
   try {
     ABCJS.renderAbc(box, abc, {
       add_classes: true, responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.15 : 1.05,
       wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: w > 760 ? 3 : w < 520 ? 1 : 2 },
       foregroundColor: 'currentColor', selectionColor: '#3d9df3', paddingtop: 6, paddingbottom: 6,
-      clickListener: abcElem => { const sc = abcElem && abcElem.startChar; if (sc == null) return; const i = spans.findIndex(s => sc >= s.start && sc < s.end); if (i >= 0 && !D.drill) editFinger(D, i, onEdit); }
+      clickListener: click
     });
   } catch (e) { box.textContent = 'The score could not be drawn.'; }
 }

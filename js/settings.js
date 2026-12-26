@@ -5,10 +5,11 @@ function vSettings(c) {
   const s = state.settings;
   const seg = (id, opts, val) => `<div class="seg-ctl" id="${id}">${opts.map(([v, l]) => `<button data-v="${v}" ${sel(String(v) === String(val))}>${l}</button>`).join('')}</div>`;
   c.innerHTML = `<div style="max-width:760px;width:100%;margin:0 auto;display:grid;gap:14px">
-    <div class="panel"><div class="row"><span class="grow">Appearance</span>${seg('st-theme', [['dark', 'Dark'], ['light', 'Light'], ['system', 'Match device']], s.theme)}</div></div>
+    <div class="panel" style="display:grid;gap:12px"><div class="row"><span class="grow">Layout<div class="muted small">Music stand fits every practice screen to the page, either way up. Classic is the earlier layout.</div></span>${seg('st-look', [['stand', 'Music stand'], ['classic', 'Classic']], s.look)}</div>
+      <div class="row"><span class="grow">Colours</span>${seg('st-theme', [['eucalyptus', 'Eucalyptus'], ['dark', 'Dark'], ['light', 'Light'], ['system', 'Match device']], s.theme)}</div></div>
     <div class="panel"><div class="row"><span class="grow">Key of the week</span><select id="st-kow" aria-label="Key of the week">${MAJ_KEYS.map(k => `<option value="${k}" ${k === s.keyOfWeek ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select></div></div>
     <div class="panel"><div class="row"><span class="grow">Reference pitch A</span><select id="st-a" aria-label="Reference pitch">${[438, 439, 440, 441, 442, 443, 444].map(v => `<option ${v === s.aRef ? 'selected' : ''}>${v}</option>`).join('')}</select><span class="muted">Hz</span></div></div>
-    <div class="panel"><div class="row"><span class="grow">Check run margin<div class="muted small">How close each note has to land in the untimed scale runs.</div></span>${seg('st-tol', [[12, '12¢'], [15, '15¢'], [20, '20¢']], TOL())}</div></div>
+    <div class="panel"><div class="row"><span class="grow">Check run margin<div class="muted small">How closely each note has to be held in the untimed scale runs.</div></span>${seg('st-tol', [[12, '12¢'], [15, '15¢'], [20, '20¢']], TOL())}</div></div>
     <div class="panel"><div class="row"><span class="grow">Listen first in scale runs<div class="muted small">During a timed run your pitch line and the note colours stay hidden; the whole run appears when it ends.</div></span>${seg('st-lf', [['1', 'On'], ['0', 'Off']], s.listenFirst === false ? '0' : '1')}</div></div>
     <div class="panel"><div class="row"><span class="grow">Signs as well as colours<div class="muted small">After a timed run, marks notes ▲ sharp, ▼ flat and × wrong under the stave.</div></span>${seg('st-sg', [['1', 'On'], ['0', 'Off']], s.signs ? '1' : '0')}</div></div>
     <div class="panel"><div class="row"><span class="grow">Full screen on first tap<div class="muted small">Hides the browser toolbar when you start. The corners button in the top bar switches it on and off any time.</div></span>${seg('st-full', [['1', 'On'], ['0', 'Off']], s.autoFull ? '1' : '0')}</div></div>
@@ -29,6 +30,7 @@ function vSettings(c) {
   $('#st-rec').onclick = () => go('record');
   mountVersion($('#st-ver'));
   segOn('st-theme', v => { s.theme = v; applyTheme(); });
+  segOn('st-look', v => { s.look = v; applyTheme(); });
   segOn('st-full', v => { s.autoFull = v === '1'; });
   segOn('st-sg', v => { s.signs = v === '1'; });
   segOn('st-tol', v => { s.tol = +v; });

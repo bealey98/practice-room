@@ -26,16 +26,17 @@ function mountFingers(el, st) {
     return seg('pair', ['EA', 'AD', 'DG'], ['E–A', 'A–D', 'D–G']) + pat;
   };
   const last = state.fw.log.find(x => x.drill === drill && x.date !== state.day.date);
-  el.innerHTML = `<div class="seg-ctl fw-drills" id="fw-d">${[1, 2, 3, 4].map(k => `<button data-v="${k}" ${sel(k === drill)}>${k} · ${FW.DRILLS[k].name}</button>`).join('')}</div>
+  el.innerHTML = `${ZOOMER}<div class="seg-ctl fw-drills" id="fw-d">${[1, 2, 3, 4].map(k => `<button data-v="${k}" ${sel(k === drill)}>${k} · ${FW.DRILLS[k].name}</button>`).join('')}</div>
     <p class="muted small" style="margin:10px 0 6px">${D.goal}</p>
     <div class="row fw-opts" style="gap:10px 14px;flex-wrap:wrap;align-items:flex-end">${opts()}</div>
     <div class="fw-score" id="fw-score"></div>
     <div id="fw-mic"></div>
     <div class="fw-res" id="fw-res"></div>
     <ol class="fw-sets" id="fw-sets"></ol>
-    <p class="muted small" style="margin:6px 0 0">${D.metric}${last ? ` Last time (${new Date(last.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}): ${fwSummary(last)}.` : ''}</p>`;
+    <p class="muted small help" style="margin:6px 0 0">${D.metric}${last ? ` Last time (${new Date(last.date + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}): ${fwSummary(last)}.` : ''}</p>`;
   const drawScore = () => {
-    const box = $('#fw-score', el), w = box.clientWidth || 700;
+    const box = $('#fw-score', el); if (fitting()) { drawMusic(box, { abc: FW.abcOf(drill, o) }); return; }
+    const w = box.clientWidth || 700;
     try { ABCJS.renderAbc(box, FW.abcOf(drill, o), { responsive: 'resize', staffwidth: Math.max(300, w - 30), scale: w > 800 ? 1.2 : 1.05, add_classes: true, foregroundColor: 'currentColor', wrap: { minSpacing: 1.6, maxSpacing: 2.6, preferredMeasuresPerLine: 2 }, paddingtop: 4, paddingbottom: 4 }); }
     catch (e) { box.textContent = 'The pattern could not be drawn.'; }
   };

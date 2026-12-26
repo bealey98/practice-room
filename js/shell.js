@@ -34,7 +34,7 @@ function render() {
   cleanup.forEach(f => { try { f(); } catch (e) {} }); cleanup = [];
   ensureDay();
   const c = $('#content');
-  c.innerHTML = ''; c.style.justifyContent = ''; c.classList.remove('staged');
+  c.innerHTML = ''; c.style.justifyContent = ''; c.classList.remove('staged', 'stand'); fitWatch.disconnect(); fitHold = false;
   const dock = $('#dock'); dock.hidden = true;
   $('#top').hidden = !!state.needSetup;
   if (state.needSetup) { vWelcome(c); return; }
@@ -43,6 +43,7 @@ function render() {
     if (!state.day.tuned) vTune(c);
     else if (state.day.finished || !state.steps.length) vFinished(c);
     else vPractice(c);
+    fitScreen();
   } else ({ tuner: vTunerTool, drone: vDroneTool, metro: vMetroTool, trace: vTraceTool, scales: vScalesTool, settings: vSettings, edit: vEdit, sessions: vSessions, record: vRecord })[route](c);
 }
 
@@ -99,6 +100,7 @@ function tickTop() {
   $('#tb-tgt').textContent = '/ ' + fmt(tg);
   $('#tb-ic').innerHTML = state.day.running ? '' : I.play;
   const p = $('#tb-prog'); p.style.width = Math.min(100, e / tg * 100) + '%'; p.className = c === 'ok' ? '' : c;
+  const dw = $('#dw-tm'); if (dw) { dw.className = 'dw-tm tm ' + c; dw.innerHTML = `${fmt(e)}<small> / ${fmt(tg)}</small>${state.day.running ? '' : I.play}<span class="vh"> Pause or resume the timer</span>`; }
   const big = $('#hero-tm'); if (big) { big.textContent = fmt(e); big.className = 'big tm ' + c; }
 }
 setInterval(() => { if (document.visibilityState === 'visible') tickTop(); }, 500);
@@ -126,29 +128,37 @@ function bindSessPick(id, root, after) {
   const g = $('#' + id, root); if (!g) return;
   g.onclick = e => { const b = e.target.closest('button'); if (!b || b.dataset.v === sess().id) return; stopStepAudio(); setPlan(b.dataset.v); go('practice'); if (after) after(); };
 }
+let dwOpts = false;   // the day list's options showing (Music stand layout; Classic always shows everything)
 function openMenu() {
   const m = $('#menu'); m.hidden = false;
-  const d = state.day;
+  const d = state.day, going = d.tuned && !d.finished && curStep(), rowS = 'class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"';
   m.innerHTML = `<div class="drawer" role="dialog" aria-label="Menu">
+    <div class="dw-top">${going ? '<button class="dw-tm tm" id="dw-tm"></button><button class="next" id="dw-next">Next ›</button>' : '<span></span><span></span>'}<button class="icon ghost dw-x" id="dw-x" aria-label="Close menu">✕</button></div>
     <div class="row"><b class="grow" style="font-size:18px">Today${state.sessions.length > 1 ? ` <span class="muted small" style="font-weight:400">· ${esc(sess().name)}</span>` : ''}</b><span class="muted small">${fmt(state.steps.reduce((a, s) => a + elapsed(s), 0))} of ${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>
     <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><button class="lk">${esc(s.name)}</button><button class="t" data-et="${i}">${fmt(elapsed(s))} / ${s.min}m<span class="vh"> Set the time for ${esc(s.name)}</span></button></li>`).join('')}</ol>
-    <p class="muted small" style="margin:2px 10px 0">Tap a time to set it yourself, e.g. for practice done in another app.</p>
-    <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit session</button><button class="ghost" data-r="sessions">Sessions</button>
+    <details class="dw-opts" ${dwOpts || !standOn() ? 'open' : ''}><summary>Change today</summary><div class="dw-in">
+      <p class="muted small" style="margin:2px 10px 0">Tap a time in the list to set it yourself, e.g. for practice done in another app.</p>
+      <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit session</button><button class="ghost" data-r="sessions">Sessions</button>
       ${altGroups(sess().steps).map(g => { const base = sess().steps, ms = base.filter(x => x.alt === g), i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length]; return `<button class="ghost small" data-swap="${g}">${esc(altName(base, nx))} instead today</button>`; }).join('')}</div>
-    ${state.sessions.length > 1 ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Session today</span>${sessPick('mn-plan')}</div>` : ''}
-    ${state.steps.some(x => x.kind === 'scalevar') ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Scale variation today</span><div class="seg-ctl" id="mn-sv">${SV_ORDER.map(p => `<button data-v="${p}" ${sel(state.day.svPat === p)}>${S.VARIATIONS[p].label.replace('Broken ', '')}</button>`).join('')}</div></div>` : ''}
-    ${state.steps.some(x => x.kind === 'scales' && x.split) ? `<div class="row small" style="gap:8px;align-items:center;flex-wrap:wrap"><span class="muted">Core scales today</span><div class="seg-ctl" id="mn-ab">${['A', 'B'].map(v => `<button data-v="${v}" ${sel((state.day.coreAB || 'A') === v)}>Day ${v}</button>`).join('')}</div></div>` : ''}
+      ${state.sessions.length > 1 ? `<div ${rowS}><span class="muted">Session today</span>${sessPick('mn-plan')}</div>` : ''}
+      ${state.steps.some(x => x.kind === 'scalevar') ? `<div ${rowS}><span class="muted">Scale variation today</span><div class="seg-ctl" id="mn-sv">${SV_ORDER.map(p => `<button data-v="${p}" ${sel(state.day.svPat === p)}>${S.VARIATIONS[p].label.replace('Broken ', '')}</button>`).join('')}</div></div>` : ''}
+      ${state.steps.some(x => x.kind === 'scales' && x.split) ? `<div ${rowS}><span class="muted">Core scales today</span><div class="seg-ctl" id="mn-ab">${['A', 'B'].map(v => `<button data-v="${v}" ${sel((state.day.coreAB || 'A') === v)}>Day ${v}</button>`).join('')}</div></div>` : ''}
+    </div></details>
     <h4>Tools</h4>
     <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="settings">${I.gear}Settings</button></div>
   </div>`;
+  $('#dw-x').onclick = closeMenu;
+  if (going) { $('#dw-tm').onclick = () => { state.day.running ? pauseTimer() : startTimer(); tickTop(); }; $('#dw-next').onclick = () => { closeMenu(); openNextSheet(); }; tickTop(); }
+  const reopen = () => { dwOpts = standOn(); openMenu(); };
+  $('.dw-opts', m).ontoggle = e => { if (!m.hidden && e.target.isConnected) dwOpts = standOn() && e.target.open; };
   m.onclick = e => { if (e.target === m) closeMenu(); };
   $$('[data-r]', m).forEach(b => b.onclick = () => go(b.dataset.r));
   $$('.mlist li', m).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
   $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); editTime(b.closest('li'), state.steps[+b.dataset.et]); });
-  const svB = $('#mn-sv', m); if (svB) svB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.svPat = b.dataset.v; state.day.svSc = null; save(); if (curStep() && curStep().kind === 'scalevar') go('practice'); openMenu(); };
-  const abB = $('#mn-ab', m); if (abB) abB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.coreAB = b.dataset.v; state.day.scales = { i: 0, done: {} }; state.day.coreReview = null; save(); if (curStep() && curStep().kind === 'scales') go('practice'); openMenu(); };
+  const svB = $('#mn-sv', m); if (svB) svB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.svPat = b.dataset.v; state.day.svSc = null; save(); if (curStep() && curStep().kind === 'scalevar') go('practice'); reopen(); };
+  const abB = $('#mn-ab', m); if (abB) abB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.coreAB = b.dataset.v; state.day.scales = { i: 0, done: {} }; state.day.coreReview = null; save(); if (curStep() && curStep().kind === 'scales') go('practice'); reopen(); };
   $$('[data-swap]', m).forEach(b => b.onclick = () => { stopStepAudio(); const nx = swapAlt(b.dataset.swap); toast(`${altName(sess().steps, nx)} today`); go('practice'); });
-  bindSessPick('mn-plan', m, openMenu);
+  bindSessPick('mn-plan', m, reopen);
 }
 // set a section's time by hand: minutes (and optionally seconds), and whether it's done
 function editTime(li, st) {
@@ -175,7 +185,7 @@ function editTime(li, st) {
   $('[data-ok]', li).onclick = ok;
   [mi, si].forEach(x => x.onkeydown = ev => { if (ev.key === 'Enter') ok(); });
 }
-function closeMenu() { $('#menu').hidden = true; }
+function closeMenu() { $('#menu').hidden = true; dwOpts = false; }
 
 /* ================= tune-up ================= */
 function vTune(c) {

@@ -2,7 +2,7 @@
 'use strict';
 /* ================= practice view ================= */
 const WIDE = matchMedia('(min-width:900px) and (orientation:landscape)');
-WIDE.addEventListener('change', () => { if (route === 'practice') render(); });
+WIDE.addEventListener('change', () => { if (route === 'practice' && !standOn()) render(); });   // (the Music stand layout resizes itself, so turning the tablet doesn't stop a run)
 function toolOn(st, tool) { const o = state.stepTools[st.id]; return o && tool in o ? o[tool] : !!KINDS[st.kind].tools[tool]; }
 function vPractice(c) {
   const st = curStep(), K = KINDS[st.kind];
@@ -25,8 +25,17 @@ function vPractice(c) {
   const traceMain = mainTool === 'trace';
   const staged = WIDE.matches && order.length && (hasMain || (mainTool && order.length > 1));
   const hero = t => t === 'metro' && !hasMain && (mainTool === 'metro' || order.length === 1) ? ' hero' : '';
-  c.classList.toggle('staged', !!staged);
-  if (staged) {
+  const stand = standOn();
+  c.classList.toggle('staged', !!staged && !stand); c.classList.toggle('stand', stand);
+  if (stand) {
+    // the sheet across the top (or the whole page if there are no tools), with the tools under it: the trace wide, the
+    // rest beside it (see fit.js)
+    fitHold = true;
+    const lead = mainTool || (!hasMain && order.length === 1 ? order[0] : null), rest = order.filter(t => t !== lead), ctl = rest.filter(t => t !== 'trace');
+    if (st.note) main = main.replace('class="muted small"', 'class="muted small note"');
+    c.innerHTML = `<div class="stage"><div class="maincol ${rest.includes('trace') ? '' : 'grow'}">${main}${lead ? `<div class="panel fill${lead === 'trace' ? '' : ' hero'}" id="p-${lead}"></div>` : ''}</div>
+      ${rest.length ? `<div class="side ${rest.includes('trace') ? '' : 'solo'}">${rest.includes('trace') ? '<div class="panel fill" id="p-trace"></div>' : ''}${ctl.length ? `<div class="ctl">${ctl.map(t => `<div class="panel" id="p-${t}"></div>`).join('')}</div>` : ''}</div>` : ''}</div>`;
+  } else if (staged) {
     const side = order.filter(t => t !== mainTool);
     c.innerHTML = `<div class="stage"><div class="maincol">${main}${mainTool ? `<div class="panel fill${hero(mainTool)}" id="p-${mainTool}"></div>` : ''}</div>
       <div class="side">${side.map(t => `<div class="panel ${t === 'trace' ? 'fill' : ''}" id="p-${t}"></div>`).join('')}</div></div>`;
@@ -43,12 +52,12 @@ function vPractice(c) {
   if (st.kind === 'fingers') mountFingers($('#m-fingers'), st);
   if (on.includes('metro')) mountMetro($('#p-metro'), st.kind === 'fingers' ? { key: 'fw' + fwDrill(), def: FW.TEMPO0[fwDrill()] } : { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
   if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
-  if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: !!staged, compact: !!staged && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: st.kind !== 'scales' && st.kind !== 'vibrato' });
+  if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: stand || !!staged, compact: (stand || !!staged) && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: !['scales', 'scalevar', 'vibrato'].includes(st.kind) });
   // tool switches along the bottom
   const dock = $('#dock');
   if (tools.length) {
-    dock.hidden = false; dock.classList.toggle('open', state.ui.dockOpen);
-    dock.innerHTML = `<button class="tt" id="dk-t">Tools ${I.up}</button>` + (state.ui.dockOpen ? tools.map(t => `<button class="sw ${on.includes(t) ? 'on' : ''}" aria-pressed="${!!(on.includes(t))}" data-tool="${t}"><span class="k"></span>${TOOL_NAMES[t]}</button>`).join('') : '');
+    dock.hidden = false; const open = stand || state.ui.dockOpen; dock.classList.toggle('open', open);
+    dock.innerHTML = `<button class="tt" id="dk-t">Tools ${I.up}</button>` + (open ? tools.map(t => `<button class="sw ${on.includes(t) ? 'on' : ''}" aria-pressed="${!!(on.includes(t))}" data-tool="${t}"><span class="k"></span>${TOOL_NAMES[t]}</button>`).join('') : '');
     $('#dk-t').onclick = () => { state.ui.dockOpen = !state.ui.dockOpen; save(); render(); };
     $$('[data-tool]', dock).forEach(b => b.onclick = () => {
       const t = b.dataset.tool; const o = state.stepTools[st.id] = state.stepTools[st.id] || {};
@@ -59,6 +68,7 @@ function vPractice(c) {
     });
   }
   tickTop();
+  if (stand) { fitHold = false; fitScreen(); watchFit(); }
 }
 // context for the current step: which key the drone and trace lanes follow
 function practiceContext(st) {
