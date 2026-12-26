@@ -48,7 +48,7 @@ function mountScalesStep(el, ctx, st) {
         <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)} · ${D.oct} oct${D.bow ? `<span class="muted" style="font-weight:400"> · ${BOW_LABEL[D.bow]}</span>` : ''}</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
         <div class="playrow"><button class="primary" id="pa-go">${I.play} ${checked ? 'Play along' : 'Check run'}</button>${checked ? '' : '<button class="ghost small" id="pa-skip" title="Go straight to the timed play-along">skip</button>'}
           <span class="muted small">target ${npbOf(it) === 3 ? "♩." : "♩"}</span><input type="number" id="pa-tgt" value="${tgt}" min="30" max="240" style="width:72px" aria-label="Target tempo">
-          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${['', 'One note', 'Two notes', 'Three notes'][npbOf(it)]} to a beat at the target is full speed.` : 'First, an untimed Check run: land each note within ' + TOL() + '¢ and hold it to move on. Sliding into tune doesn’t count: if a landing is off, play the interval again. Replay an earlier note to go back to it.'}</span>
+          <span class="res muted small" id="pa-res">${P.last && P.last.key === D.skey ? P.last.text : checked ? `No metronome: the run starts with your first note. ${['', 'One note', 'Two notes', 'Three notes'][npbOf(it)]} to a beat at the target is full speed.` : 'First, an untimed Check run: hold each note within ' + TOL() + '¢ to move on, taking as long as you like. Replay an earlier note to go back to it.'}</span>
           <span class="small" id="pa-best">${bestHtml(best)}</span></div>
         ${opts ? scaleOptions(D, '<button class="ghost" id="sc-list" style="justify-self:start">Change which scales are in the list, or the key of the week</button>') : ''}</div></div>`;
     drawScore($('#sc-score', el), D, draw);
@@ -79,7 +79,7 @@ function mountScalesStep(el, ctx, st) {
     };
   };
   // the day's drill: the phrase on its own, and three ways through it, each ticked when it's gone clean
-  const STAGES = [['drill', 'Landing drill', 'just the jump that goes wrong'], ['step', 'Step through', 'each note landed, untimed'], ['loop', 'Loop slowly', 'in time, getting faster']];
+  const STAGES = [['drill', 'Landing drill', 'just the jump that goes wrong'], ['step', 'Step through', 'each note held in tune, untimed'], ['loop', 'Loop slowly', 'in time, getting faster']];
   function drawDrill(items, sc, last, allDone) {
     const dr = it.drill;
     el.innerHTML = `<button class="icon ghost more" aria-label="Scale options">${I.more}</button>
@@ -88,7 +88,7 @@ function mountScalesStep(el, ctx, st) {
         <div class="score" id="sc-score" style="position:relative"></div>
         <div class="navrow"><button id="sc-prev" ${sc.i === 0 ? 'disabled' : ''}>‹ Previous</button><b>${esc(it.label)}</b><button class="primary" id="sc-next" ${last && allDone ? 'disabled' : ''}>${last ? (allDone ? 'All done ✓' : 'Finish ✓') : 'Next ›'}</button></div>
         <div class="playrow" id="dr-row"><button id="pa-go" hidden>${I.stop} Stop</button>${STAGES.map(([k, l, h]) => `<button data-st="${k}" title="${h}">${l}</button>`).join('')}
-          <span class="res muted small" id="pa-res">Three clean in a row finishes each one. Start with the landing drill, ${STAGES[0][2]}; then the phrase note by note, then in time.</span></div></div></div>`;
+          <span class="res muted small" id="pa-res">Three in a row finishes each one. Start with the landing drill, ${STAGES[0][2]}; then the phrase note by note, then in time.</span></div></div></div>`;
     drawScore($('#sc-score', el), D, draw);
     bindNav(items, sc, last); stageTicks();
     $('.more', el).onclick = drawEdit;
@@ -133,10 +133,9 @@ function mountScalesStep(el, ctx, st) {
   const tuning = () => { const L = ctx.lanes(); return { info: laneInfo(L.tonic, L.mode, L.type), J: tuneTable() }; };
 
   /* Untimed runs: the Check run (whole scale), Step through (a phrase, looped) and the Landing drill (two notes).
-     The highlighted note moves on once you've landed it within 12¢ (70–170 ms after arriving) and held it there
-     for a third of a second. Rolling into tune after landing off doesn't count: the point is a memory of the interval,
-     so a landing that's off asks you to play the interval again (leave the note, or go back a note, and land it
-     afresh). What's recorded is where you first landed and how long it took to land it. Replaying one of the last few
+     The highlighted note moves on once you've held it in tune for a moment (a quarter to a third of a second), however you got there: sliding,
+     rolling and feeling for it are all fine, and nothing asks you to play a note again. Where the note first landed and
+     how long it took to settle are still noted for the trouble spots, but never hold you up. Replaying one of the last few
      notes moves the highlight back to it, so a hand position set wrong a note or two earlier can be reset. */
   async function startStep(cfg) {
     autoResume();
@@ -161,20 +160,20 @@ function mountScalesStep(el, ctx, st) {
     const say = html => { if (html !== lastTxt) { res.innerHTML = html; lastTxt = html; bindRes(); } };
     const bindRes = () => {
       const bk = $('#st-back', res); if (bk) bk.onclick = () => { p = +bk.dataset.q; clearFrom(p); setCur(); };
-      const sk = $('#st-skip', res); if (sk) sk.onclick = () => { marks[p] = { land: arr && arr.land, settle: null, passed: true }; next(); };
+      const sk = $('#st-skip', res); if (sk) sk.onclick = () => { marks[p] = { land: arr && arr.land, settle: null, passed: true, skipped: true }; next(); };
     };
     // the same note written again straight after (the top of a variation) is passed along with it
     const again = q => q > 0 && idx[q] === idx[q - 1] + 1 && D.notes[idx[q]].midi === D.notes[idx[q - 1]].midi;
     const next = () => {
       p++;
-      while (p < N && again(p)) { marks[p] = { ...marks[p - 1] }; firstLand[p] = firstLand[p - 1]; const e = els[idx[p]]; if (e && marks[p].land != null) e.style.color = devShade(marks[p].land, col); p++; }
+      while (p < N && again(p)) { marks[p] = { ...marks[p - 1] }; firstLand[p] = firstLand[p - 1]; const e = els[idx[p]]; if (e && marks[p].held != null) e.style.color = devShade(marks[p].held, col); p++; }
       if (p < N) { setCur(); return; }
       // end of the notes
       if (cfg.kind === 'check') { finishCheck(); return; }
-      const clean = cfg.kind === 'drill' ? marks[1].land != null && Math.abs(marks[1].land) <= gate(1) : marks.every((m, q) => m.land != null && Math.abs(m.land) <= gate(q));
+      const clean = !marks.some(m => m.skipped);
       streak = clean ? streak + 1 : 0;
-      if (streak >= 3) { stageDone(cfg.kind); stopRun(true); setGo(false); res.innerHTML = `${label} done: three clean in a row ✓`; toast(`${label}: three clean in a row`); return; }
-      say(`${clean ? 'Clean' : 'Not quite'} · ${streak} clean in a row (3 to finish)`);
+      if (streak >= 3) { stageDone(cfg.kind); stopRun(true); setGo(false); res.innerHTML = `${label} done: three in a row ✓`; toast(`${label}: three in a row`); return; }
+      say(`${clean ? 'All in tune' : 'One skipped'} · ${streak} in a row (3 to finish)`);
       wait = performance.now() + 900;   // a moment to see the colours, then round again
     };
     const finishCheck = () => {
@@ -210,15 +209,13 @@ function mountScalesStep(el, ctx, st) {
       // left the note (nothing near it for 0.15 s: a new bow, a lifted finger, the note before): the next arrival is
       // a fresh landing
       if (arr && arr.land != null && !live.some(d => d.t > now - 0.15 && d.midi != null && Math.abs(d.midi - T) < 0.5)) arr = null;
-      // moving on: landed in tune, then the last third of a second held in tune
-      // (an open string is wherever it's tuned: there's nothing to land or to play again)
-      const landedOff = arr && arr.land != null && !isOpen(D, idx[p]) && Math.abs(arr.land) > gate(p);
-      if (arr && arr.land != null && !landedOff && recent.length >= 8) {
+      // moving on: at least a quarter of a second on the note, and in tune over the last third
+      if (arr && now - arr.t >= 0.25 && recent.length >= 8) {
         const c = recent.map(d => (d.midi - T) * 100), inside = c.filter(v => Math.abs(v) <= gate(p)).length / c.length, med = c.slice().sort((a, b) => a - b)[c.length >> 1];
         if (inside >= 0.8 && Math.abs(med) <= gate(p)) {
           marks[p].settle = now - (marks[p].t0 != null ? marks[p].t0 : arr.t); marks[p].passed = true;
           const e = els[idx[p]];
-          if (e) { e.classList.remove('pa-cur'); e.style.color = devShade(marks[p].land, col); e.classList.remove('pa-pass'); void e.getBBox(); e.classList.add('pa-pass'); }
+          if (e) { e.classList.remove('pa-cur'); e.style.color = devShade(med, col); marks[p].held = med; e.classList.remove('pa-pass'); void e.getBBox(); e.classList.add('pa-pass'); }
           prevT = T; departed = false;
           next(); return;
         }
@@ -236,11 +233,8 @@ function mountScalesStep(el, ctx, st) {
       }
       // status, with help if a note won't settle
       const since = arr ? now - arr.t : 0;
-      let html = `${label} · note ${p + 1} of ${N} · land it in tune and hold to move on${cfg.kind !== 'check' ? ` · ${streak} clean in a row` : ''}`;
-      if (landedOff) {
-        const pv = p > 0 ? noteName(D.notes[idx[p - 1]]) : null, nm = noteName(D.notes[idx[p]]);
-        html = `${label} · note ${p + 1} of ${N} · landed ${Math.round(Math.abs(arr.land))}¢ ${arr.land > 0 ? 'sharp' : 'flat'}. Don’t slide: ${pv ? `play ${pv} → ${nm} again` : `lift and place ${nm} again`}, hearing ${nm} before you move.`;
-      } else if (arr && since > 4) {
+      let html = `${label} · note ${p + 1} of ${N} · hold it in tune to move on${cfg.kind !== 'check' ? ` · ${streak} in a row` : ''}`;
+      if (arr && since > 4) {
         const cur = recent.length ? (recent.map(d => d.midi).sort((a, b) => a - b)[recent.length >> 1] - T) * 100 : 0;
         let j = p - 1; while (j >= 0 && marks[j].land != null && Math.sign(marks[j].land) === Math.sign(cur) && Math.abs(marks[j].land) >= 4) j--;
         const back = Math.max(0, j);

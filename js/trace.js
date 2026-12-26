@@ -58,7 +58,7 @@ function nearest(p, info, just) {
   }
   return best;
 }
-// how close a landing has to be in the untimed runs (12¢, the "in tune" band, unless set wider)
+// how close a note has to be held in the untimed runs (12¢, the "in tune" band, unless set wider)
 const TOL = () => state.settings.tol || 12;
 // categories (for counting): in tune up to 12¢, a little off up to 25¢, out beyond
 const devColor = d => { const a = Math.abs(d); return a < 12.5 ? 'good' : a < 25 ? 'warn' : 'bad'; };

@@ -119,6 +119,14 @@ await test('trills and vibrato together take turns with finger work, ten minutes
   const q = await open(), mid = await q.evaluate(() => { const s = __app.state; delete s.trillV; s.sessions[0].steps.forEach(x => { delete x.withId; }); s.day.tuned = true; s.day.idx = s.steps.findIndex(x => x.kind === 'study'); return JSON.stringify(s); }); await q.context().close();
   const z = await open({ seed: mid }); ok(await z.evaluate(() => __app.state.steps[__app.state.day.idx].kind) === 'study', 'place kept'); await z.context().close();
 });
+await test('untimed runs move on when a note is held in tune, however it got there', async () => {
+  const p = await open(); await p.evaluate(() => { const s = __app.state; s.settings.traceTuning = 'et'; s.scaleList.find(x => x.type === 'major').oct = 1; s.day.coreAB = 'A'; }); await step(p, 'scales'); await quietMic(p);
+  // every note lands 40¢ out, wobbles, then slides into tune; nothing is played twice
+  const play = until => p.evaluate(until => new Promise(res => { const cx = Audio2.getCtx(), t0 = cx.currentTime; let i0 = -1, since = 0, seen = [], bad = ''; const iv = setInterval(() => { const now = cx.currentTime, i = [...document.querySelectorAll('#sc-score .abcjs-note')].findIndex(e => e.classList.contains('pa-cur')); if (i !== i0) { i0 = i; since = now; if (i >= 0) seen.push(i); }
+    const e = Audio2.Mic.expect, w = now - since - 0.1, off = w < 0.4 ? 0.4 * (i % 2 ? 1 : -1) : w < 0.6 ? 0.2 * Math.sin(w * 30) : 0; __app.live.push({ t: now, midi: i >= 0 && w > 0 && e ? e[0] + off : null, rms: 0.05, clarity: 0.95 }); const x = document.querySelector('#pa-res').textContent; if (/slide|again/i.test(x)) bad = x; if (new RegExp(until).test(x) || now - t0 > 60) { clearInterval(iv); res({ x, seen, bad }); } }, 16); }), until);
+  await p.click('#pa-go'); const r = await play('run done'); ok(/run done/.test(r.x) && !r.bad && r.seen.join() === [...Array(15).keys()].join(), 'check run', r);
+  await step(p, 'scalevar'); await p.click('[data-st=step]'); const q = await play('in a row ✓'); ok(/three in a row/.test(q.x) && !q.bad, 'step through', q); await p.click('[data-st=drill]'); const d = await play('in a row ✓'); ok(/three in a row/.test(d.x) && !d.bad, 'landing drill', d); await p.context().close();
+});
 await test('there is a drill in every key, even one never played', async () => {
   const p = await open(); for (const k of ['C', 'G', 'D', 'A', 'E', 'B', 'F#', 'Db', 'Ab', 'Eb', 'Bb', 'F']) for (const clean of [false, true]) { await p.evaluate(([k, clean]) => { const s = __app.state; s.settings.keyOfWeek = k; s.day.svDrill = null; s.day.svSc = null; if (clean) s.scaleStats = {}; }, [k, clean]); await step(p, 'scalevar'); const d = await p.evaluate(() => __app.state.day.svDrill); ok(d && d.b - d.a >= 3 && d.land > d.a && d.land <= d.b && (!clean || /^Nothing recorded/.test(d.text)), k, d); if (clean && k === 'D') console.log('     ' + d.text); }
   await p.context().close();
