@@ -78,14 +78,15 @@ function fromOklab([L, a, b]) {
   return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * q, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * q, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * q].map(toSrgb);
 }
 let gradCache = null;
+// The colour comes in quickly from 3¢ (a third of it by 8¢, half by 12¢) and is full at 25¢.
 // d: cents from the target. 99 or more marks a wrong note (shown in red).
 function devShade(d, col) {
-  if (Math.abs(d) >= 99) return col.bad;
-  const key = col.ink + col.bad + col.flat;
+  if (Math.abs(d) >= 99) return col.marksharp;
+  const key = col.ink + col.marksharp + col.markflat;
   if (!gradCache || gradCache.key !== key) {
-    const W0 = oklab(rgbOf(col.ink)), Sh = oklab(rgbOf(col.bad)), Fl = oklab(rgbOf(col.flat));
+    const W0 = oklab(rgbOf(col.ink)), Sh = oklab(rgbOf(col.marksharp)), Fl = oklab(rgbOf(col.markflat));
     const mix = (A, B, t) => A.map((v, i) => v + (B[i] - v) * t);
-    const mk = C => { const t = []; for (let c = 0; c <= 100; c++) { const x = c / 2, [r, g, b] = fromOklab(mix(W0, C, clamp((x - 3) / 27, 0, 1))); t.push(`rgb(${r},${g},${b})`); } return t; };
+    const mk = C => { const t = []; for (let c = 0; c <= 100; c++) { const x = c / 2, [r, g, b] = fromOklab(mix(W0, C, clamp((x - 3) / 22, 0, 1) ** 0.7)); t.push(`rgb(${r},${g},${b})`); } return t; };
     gradCache = { key, sharp: mk(Sh), flat: mk(Fl) };   // half-cent steps, 0 to 50¢
   }
   const w = d - 100 * Math.round(d / 100);
@@ -95,6 +96,8 @@ function colors() {
   const probe = document.createElement('span'); document.body.appendChild(probe);
   const out = {};
   for (const k of ['ink', 'mute', 'line', 'good', 'warn', 'bad', 'acc', 'surf2', 'flat', 'sharp']) { probe.style.color = 'var(--' + k + ')'; out[k] = getComputedStyle(probe).color; }
+  // notes and lines have their own, stronger, sharp and flat where a theme gives them (--bad and --flat are also used for words)
+  for (const [k, or] of [['marksharp', 'bad'], ['markflat', 'flat']]) { probe.style.color = `var(--${k},var(--${or}))`; out[k] = getComputedStyle(probe).color; }
   probe.remove(); return out;
 }
 // Plays a recording from any point. (The browser's own player can't jump about in what its recorder makes: those files
@@ -303,7 +306,7 @@ function mountTrace(el, o) {
         if (b < 0 || a > W - 56) continue;
         const yy = y(n.tgt), isCur = !look && now >= n.t0 + lag && now < n.t1 + lag, shown = n.marked && (look || !G.hush);
         g.fillStyle = shown ? devShade(n.dev, col) : col.acc;
-        g.globalAlpha = shown ? 0.55 : isCur ? 0.8 : 0.45;
+        g.globalAlpha = shown ? 0.75 : isCur ? 0.8 : 0.45;
         const r = Math.min(bh / 2, Math.max(1, (b - a) / 2));
         g.beginPath(); g.roundRect ? g.roundRect(a, yy - bh / 2, Math.max(2, b - a), bh, r) : g.rect(a, yy - bh / 2, Math.max(2, b - a), bh); g.fill();
         if (isCur) { g.globalAlpha = 0.9; g.strokeStyle = col.acc; g.lineWidth = 1.5; g.stroke(); }

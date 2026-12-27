@@ -3,7 +3,7 @@
 /* ---- Eucalyptus: a muted mid-green, low glare ---- */
 :root[data-theme=eucalyptus]{color-scheme:light;
   --bg:#9cafa2;--surf:#dde4dc;--surf2:#c3cfc4;--surf3:#8fa294;--ink:#142019;--mute:#2f3d35;--line:#a9b8ab;--field:#e8ede7;
-  --acc:#1d5843;--acc-bg:#1d5843;--acc-ink:#eef4ec;--good:#125a39;--done-ink:#fff;--warn:#6a4000;--bad:#a81a14;--flat:#4a2fae;--sharp:#8a3d00;--cur:#0067a8;
+  --acc:#1d5843;--acc-bg:#1d5843;--acc-ink:#eef4ec;--good:#125a39;--done-ink:#fff;--warn:#6a4000;--bad:#a81a14;--flat:#4a2fae;--sharp:#8a3d00;--marksharp:#f01408;--markflat:#7420ff;--cur:#0067a8;
   --timer-ok:#142019;--shadow:0 12px 30px #1420193d}
 [data-theme=eucalyptus] .next,[data-theme=eucalyptus] .seg-ctl button.on,[data-theme=eucalyptus] .dbtn.on{color:var(--acc-ink)}
 [data-theme=eucalyptus] .hero,[data-theme=eucalyptus] .content>.tuner{--surf2:var(--surf)}
