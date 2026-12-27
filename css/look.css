@@ -2,7 +2,7 @@
 @font-face{font-family:Figtree;src:url(../fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
 /* ---- Eucalyptus: a muted mid-green, low glare ---- */
 :root[data-theme=eucalyptus]{color-scheme:light;
-  --bg:#b4c0b4;--surf:#c6d0c4;--surf2:#b3bfb2;--surf3:#93a394;--ink:#142019;--mute:#34423a;--line:#9dac9e;--field:#d3dbd0;
+  --bg:#9cafa2;--surf:#dde4dc;--surf2:#c3cfc4;--surf3:#8fa294;--ink:#142019;--mute:#2f3d35;--line:#a9b8ab;--field:#e8ede7;
   --acc:#1d5843;--acc-bg:#1d5843;--acc-ink:#eef4ec;--good:#125a39;--done-ink:#fff;--warn:#6a4000;--bad:#a81a14;--flat:#4a2fae;--sharp:#8a3d00;--cur:#0067a8;
   --timer-ok:#142019;--shadow:0 12px 30px #1420193d}
 [data-theme=eucalyptus] .next,[data-theme=eucalyptus] .seg-ctl button.on,[data-theme=eucalyptus] .dbtn.on{color:var(--acc-ink)}
@@ -43,6 +43,8 @@
 .stand .side .metro .bpm{font-size:48px}
 .stand .tracep .fig{border-radius:22px}
 .tracep .hud{right:64px}
+.rv{margin-top:8px;flex-wrap:nowrap}.rv input[type=range]{height:44px;min-width:0}.rv .sm{display:none}@media (max-width:640px),(max-height:520px){.rv .lg{display:none}.rv .sm{display:inline}.rv{gap:6px}.rv button{padding:0 10px;font-size:14px}.rv #rv-time{font-size:12px}}
+.rv #rv-time{white-space:nowrap;font-variant-numeric:tabular-nums}
 /* the trace's buttons stand beside it rather than over it */
 .stand .side .fill .tracep{flex-direction:row-reverse;gap:10px;min-height:0;height:100%}
 .stand .side .tracep .hdr{margin:0;flex-direction:column;flex-wrap:wrap;align-content:flex-start;justify-content:flex-start;gap:6px;flex:none;width:58px}
@@ -52,6 +54,9 @@
 /* (with a choice of major or minor there are too many to stand beside it) */
 .stand .side .fill .tracep:has(#tr-mode){flex-direction:column!important}.stand .side #p-trace .tracep:has(#tr-mode) .hdr{display:flex;flex-direction:row;flex-wrap:nowrap;width:auto}.stand .side #tr-mode{flex-wrap:nowrap}.stand .side #tr-mode button{width:auto;height:34px;padding:0 9px}
 .stand .maincol.nohelp .help{display:none}
+/* looking back at a recording: its bar runs along the bottom */
+.stand .side .fill .tracep.rev:not(:has(#tr-mode)){display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:minmax(0,1fr) auto;gap:4px 10px}.stand .tracep.rev .rv{grid-area:2/1/3/3;margin:0}.stand .side .tracep.rev:not(:has(#tr-mode)) .hdr{grid-area:1/2}.stand .side .tracep.rev:not(:has(#tr-mode)) .fig{grid-area:1/1}
+.stand .side.msr #p-trace:has(.rev){height:190px}
 .stand .side .tracep .hdr>b,.stand .side .tracep .hdr>.grow{display:none}
 /* scales: play on the left, which scale on the right, results in a space kept for them */
 .stand .scales.pills{gap:0}
@@ -85,7 +90,8 @@
   .stand .side{flex-direction:column;gap:12px;padding:12px 24px 4px}
   .stand .side .fill .tracep{flex-direction:column}
   .stand .side .tracep .hdr,.stand .side #p-trace.low .hdr{display:flex;flex-direction:row;width:auto;flex-wrap:nowrap}
-  .stand .side.msr #p-trace{height:168px;flex:none}
+  .stand .side.msr #p-trace{height:168px;flex:none}.stand .side.msr #p-trace:has(.rev){height:230px}
+  .stand .side .fill .tracep.rev:not(:has(#tr-mode)){display:flex}
   .stand .ctl{width:auto;flex-direction:row;justify-content:space-between;align-items:center;gap:16px}
   .stand .ctl>.panel{flex:1 1 0}
   .stand .maincol>.panel{padding:8px 24px 14px}
@@ -117,7 +123,7 @@
   .stand .side,.stand .side.solo{flex:1 1 36%;flex-direction:column;padding:8px 16px;gap:8px}.stand .side.solo .ctl{flex-direction:column;flex-wrap:nowrap}
   .stand .ctl{width:auto;gap:8px}.stand .side .fill .tracep{flex-direction:column}.stand .side .tracep .hdr,.stand .side #p-trace.low .hdr{display:flex;flex-direction:row;flex-wrap:nowrap;width:auto}.stand .side .tracep .hdr button{height:34px}
   .stand .side .more{right:0}.stand .navrow{flex:1 0 100%;order:1}.stand .playrow{flex:1 0 100%;order:2;flex-wrap:nowrap}.stand .playrow .res{flex:1 1 220px;min-height:3em}.stand .playrow button,.stand .playrow input{flex:none}
-  .stand #p-metro.hero .nudge{gap:6px}.stand #p-metro.hero .nudge button{min-width:0;padding:0 14px}.stand .side.msr{flex:1 1 36%;height:max-content}.stand .side.msr #p-trace{height:140px;flex:none}
+  .stand #p-metro.hero .nudge{gap:6px}.stand #p-metro.hero .nudge button{min-width:0;padding:0 14px}.stand .side.msr{flex:1 1 36%;height:max-content}.stand .side.msr #p-trace{height:140px;flex:none}.stand .side.msr #p-trace:has(.rev){height:190px}.stand .side .fill .tracep.rev:not(:has(#tr-mode)){display:flex}
 }
 /* ---- the day list, sliding in from the left ---- */
 .dw-top,.dw-x{display:none}

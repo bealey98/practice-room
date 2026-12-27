@@ -189,6 +189,20 @@ const measure = p => p.evaluate(() => {
   C.querySelectorAll('button,select,input,svg,h2,p,li,canvas,.res,.bpm').forEach(e => { if (e.closest('.adv,.spot')) return; const q = e.getBoundingClientRect(); if (!q.width || !q.height) return; const box = m.contains(e) ? mb : sb; if (q.right > innerWidth + 1 || q.left < -1 || q.bottom > cb.bottom + 1 || q.bottom > box.bottom + 2 || q.top < cb.top - 1) bad.push(e.id || e.className.baseVal || e.className || e.tagName); });
   const M = (m.querySelector('.fm') || {})._music; return { bad: bad.slice(0, 4), scroll: S.scrollHeight > S.clientHeight + 1 || C.scrollHeight > C.clientHeight + 1 || m.classList.contains('scr'), z: M && M.z, L: M && M.L, tr: (sd && sd.querySelector('.fig') || { clientHeight: 0 }).clientHeight };
 });
+await test('a recording on the trace can be moved through with the bar or by dragging, playing or not', async () => {
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 800, height: 1280 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+    const p = await open({ viewport }); await p.evaluate(() => { const s = __app.state; s.settings.autoFull = false; s.stepTools[s.steps.find(x => x.kind === 'scales').id] = { trace: true, drone: true }; }); await step(p, 'scales'); await p.evaluate(() => Audio2.Mic.start());
+    await p.evaluate(() => __app.go('practice')); await p.click('#tr-rec'); await p.waitForTimeout(3200); await p.click('#tr-rec'); await p.waitForSelector('#rv-pos'); await p.waitForTimeout(500);
+    const at = () => p.evaluate(() => +document.querySelector('#rv-pos').value), dur = await p.evaluate(() => +document.querySelector('#rv-pos').max); ok(dur > 2.5, 'length', dur);
+    const m = await measure(p); ok(!m.bad.length && !m.scroll && m.tr > 60, 'fits', m);
+    const b = await p.locator('#rv-pos').boundingBox(); ok(b.width > 110, 'bar is usable', b); const near = 0.08 + 14 / b.width; const press = async f => { await p.mouse.move(b.x + 8 + (await at()) / dur * (b.width - 16), b.y + b.height / 2); await p.mouse.down(); await p.mouse.move(b.x + b.width * f, b.y + b.height / 2, { steps: 5 }); };
+    await press(0.5); await p.mouse.up(); await p.waitForTimeout(200); let t = await at(); ok(Math.abs(t / dur - 0.5) < near, 'stays where it is put', [t, dur]);
+    await p.click('#rv-play'); await p.waitForTimeout(500); const t2 = await at(); ok(t2 > t + 0.25 && t2 < t + 0.9, 'plays from there', [t, t2]);
+    await press(0.2); await p.waitForTimeout(250); t = await at(); ok(Math.abs(t / dur - 0.2) < near, 'held while playing', [t, dur]); await p.mouse.up(); await p.waitForTimeout(400); const t3 = await at(); ok(t3 > t + 0.2 && t3 < t + 0.9, 'carries on from there', [t, t3]);
+    await p.click('#rv-play'); t = await at(); const c = await p.locator('.fig canvas').boundingBox(), y = c.y + c.height / 2; await p.mouse.move(c.x + c.width * 0.5, y); await p.mouse.down(); await p.mouse.move(c.x + c.width * 0.35, y, { steps: 4 }); await p.mouse.up(); const t4 = await at(); ok(t4 > t + 0.3, 'dragged the trace', [t, t4]);
+    await p.click('#rv-close'); ok(!await p.$('#rv-pos'), 'back to live'); await p.context().close();
+  }
+});
 await test('nothing on a practice screen or in the menu needs scrolling, either way up', async () => {
   for (const [w, h] of [[1280, 800], [800, 1280], [1280, 690], [1024, 600], [600, 1024], [390, 844], [360, 640], [844, 390]]) {
     const p = await open({ viewport: { width: w, height: h } }); await quietMic(p);

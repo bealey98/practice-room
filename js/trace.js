@@ -97,8 +97,21 @@ function colors() {
   for (const k of ['ink', 'mute', 'line', 'good', 'warn', 'bad', 'acc', 'surf2', 'flat', 'sharp']) { probe.style.color = 'var(--' + k + ')'; out[k] = getComputedStyle(probe).color; }
   probe.remove(); return out;
 }
+// Plays a recording from any point. (The browser's own player can't jump about in what its recorder makes: those files
+// don't say how long they are.) The sound is decoded whole; long ones at half the rate, to go easy on memory.
+function clipPlayer(blob, dur, onEnd) {
+  const cx = A.getCtx(); let buf = null, src = null, at = 0, from = 0, want = false, gone = false;
+  const halt = () => { if (src) { src.onended = null; try { src.stop(); } catch (e) { /* not started */ } src.disconnect(); src = null; } };
+  const time = () => src ? Math.min(dur, at + cx.currentTime - from) : at;
+  const start = () => {
+    want = true; if (!buf) return; halt(); if (at >= Math.min(dur, buf.duration) - 0.05) at = 0;
+    src = cx.createBufferSource(); src.buffer = buf; src.connect(cx.destination); src.onended = () => { halt(); at = Math.min(dur, buf.duration); want = false; onEnd(); }; from = cx.currentTime; src.start(0, at);
+  };
+  const ready = blob ? blob.arrayBuffer().then(b => (dur > 300 ? new OfflineAudioContext(1, 1, 24000) : cx).decodeAudioData(b)).then(b => { if (gone) return; buf = b; if (want) start(); }) : Promise.reject(new Error('no sound'));
+  return { ready, time, get playing() { return want; }, play() { cx.resume(); start(); }, pause() { at = time(); want = false; halt(); }, seek(t) { const on = want; at = time(); halt(); at = clamp(t, 0, dur); if (on) start(); }, close() { gone = true; want = false; halt(); buf = null; } };
+}
 function mountTrace(el, o) {
-  let review = null, blind = false, audio = null;
+  let review = null, blind = false, audio = null, moving = false;
   let spanNow = null;
   // Where to centre the pitch range. The note you're playing now (and a Check run's target) must be in view; within
   // that, keep as much of what's on screen as possible in view too, weighting recent notes more, and only move when
@@ -127,7 +140,7 @@ function mountTrace(el, o) {
   const tun = () => TUNINGS[state.settings.traceTuning] ? state.settings.traceTuning : 'just';
   const head = () => {
     const L = o.lanes();
-    el.innerHTML = `<div class="tracep"><div class="hdr">
+    el.innerHTML = `<div class="tracep ${review ? 'rev' : ''}"><div class="hdr">
       ${o.keyPick ? `<select id="tr-key" aria-label="Key" title="${o.chromOnly ? 'Key: just intonation is measured from its keynote' : 'Key'}">${(L.mode === 'minor' ? MIN_KEYS : MAJ_KEYS).map(k => `<option value="${k}" ${k === L.tonic ? 'selected' : ''}>${S.prettyName(k)}</option>`).join('')}</select>
         ${o.chromOnly ? (o.compact ? '' : '<span class="muted small">Nearest semitone</span>') : `<div class="seg-ctl" id="tr-mode">${['major', 'minor', 'chromatic'].map(k => `<button data-v="${k}" ${sel(k === L.mode)}>${k === 'chromatic' ? 'Chrom.' : k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>`}` : (o.compact ? '<b class="small">Trace</b>' : `<span class="muted small">${o.vibrato ? 'Vibrato view' : 'Lanes: ' + S.prettyName(L.tonic) + ' ' + L.mode}</span>`)}
       <span class="grow"></span>
@@ -136,7 +149,7 @@ function mountTrace(el, o) {
       ${review ? '' : `<button id="tr-rec" class="${rec && rec.owner === el ? 'rec' : ''} ${o.compact ? 'icon' : ''}" aria-label="Record">${rec && rec.owner === el ? (o.compact ? I.stop : 'Stop') : '<span class="dot"></span>' + (o.compact ? '' : ' Record')}</button>`}
       ${o.full ? '' : `<button class="icon" id="tr-full" aria-label="Open full trace">${I.expand}</button>`}
       </div><div class="fig" style="${o.fill ? '' : `--th:${o.height || 240}px`}"><canvas></canvas><div class="hud"></div><div class="blindmsg" ${blind && !review ? '' : 'hidden'}>Trace hidden while you play. Record, then stop, to see it.</div><div class="blindmsg" id="tr-gate" hidden></div></div>
-      ${review ? `<div class="row" style="margin-top:10px"><button class="primary" id="rv-play">Play</button><input type="range" id="rv-pos" min="0" max="1000" value="0" class="grow"><span id="rv-time" class="muted small"></span><button id="rv-close">Back to live</button></div>` : ''}</div>`;
+      ${review ? `<div class="row rv"><button class="primary" id="rv-play">Play</button><input type="range" id="rv-pos" min="0" max="${Math.max(0.1, review.dur).toFixed(2)}" step="0.05" value="${review.cursor}" class="grow" aria-label="Place in the recording"><span id="rv-time" class="muted small"></span><button id="rv-close" aria-label="Back to live"><span class="lg">Back to live</span><span class="sm">Live</span></button></div>` : ''}</div>`;
     const kk = $('#tr-key', el); if (kk) kk.onchange = () => { state.ui.traceKey.tonic = kk.value; save(); head(); };
     const md = $('#tr-mode', el); if (md) md.onclick = e => { const b = e.target.closest('button'); if (!b) return; state.ui.traceKey.mode = b.dataset.v; const keys = b.dataset.v === 'minor' ? MIN_KEYS : MAJ_KEYS; if (!keys.includes(state.ui.traceKey.tonic)) state.ui.traceKey.tonic = keys[0]; save(); head(); };
     const t1 = $('#tr-tun1', el); if (t1) t1.onclick = () => { const ks = Object.keys(TUNINGS); state.settings.traceTuning = ks[(ks.indexOf(tun()) + 1) % ks.length]; save(); head(); };
@@ -146,16 +159,23 @@ function mountTrace(el, o) {
     const rb = $('#tr-rec', el); if (rb) rb.onclick = async () => {
       if (!A.Mic.running) { toast('Start listening first'); return; }
       if (!(rec && rec.owner === el)) { if (!A.Mic.startRecording()) { toast('Recording is not supported in this browser'); return; } rec = { start: A.getCtx().currentTime, data: [], owner: el }; head(); autoResume(); }
-      else { const r = rec; rec = null; const blob = await A.Mic.stopRecording(); review = { data: r.data, url: blob ? URL.createObjectURL(blob) : null, dur: r.data.length ? r.data[r.data.length - 1].t : 0, cursor: 0, off: r.start }; head(); }
+      else { const r = rec; rec = null; const blob = await A.Mic.stopRecording(); review = { data: r.data, blob, dur: r.data.length ? r.data[r.data.length - 1].t : 0, cursor: 0, off: r.start }; head(); fitScreen(); }
     };
-    if (audio) { audio.pause(); audio = null; }
+    const kept = audio; if (!review && audio) { audio.close(); audio = null; }
     if (review) {
-      audio = new Audio(review.url || '');
-      const pos = $('#rv-pos', el), pb = $('#rv-play', el);
-      pb.onclick = () => { if (audio.paused) { audio.play().catch(() => toast('Playback failed')); pb.textContent = 'Pause'; } else { audio.pause(); pb.textContent = 'Play'; } };
-      audio.onended = () => { pb.textContent = 'Play'; };
-      pos.oninput = () => { review.cursor = pos.value / 1000 * review.dur; audio.currentTime = review.cursor; };
-      $('#rv-close', el).onclick = () => { audio.pause(); if (review.url) URL.revokeObjectURL(review.url); review = null; head(); };
+      const pos = $('#rv-pos', el), pb = $('#rv-play', el), cv = $('canvas', el), label = () => { pb.textContent = audio.playing ? 'Pause' : 'Play'; };
+      audio = kept || clipPlayer(review.blob, review.dur, () => { const b = $('#rv-play', el); if (b) b.textContent = 'Play'; });
+      if (!kept) audio.ready.catch(() => toast('The sound couldn’t be played back, but you can still look through the trace.'));
+      label(); pb.onclick = () => { if (audio.playing) audio.pause(); else audio.play(); label(); };
+      // moving through it, by the bar or by dragging the trace: silent while you move, then carries on if it was playing
+      let was = false; const grab = () => { if (moving) return; moving = true; was = audio.playing; audio.pause(); }, move = t => { grab(); audio.seek(t); review.cursor = audio.time(); pos.value = review.cursor; }, drop = () => { if (!moving) return; moving = false; if (was) audio.play(); label(); };
+      moving = false; pos.oninput = () => move(+pos.value); pos.onchange = drop;
+      let hold = null; cv.style.touchAction = 'none'; cv.style.cursor = 'grab';
+      cv.onpointerdown = e => { if (!e.isPrimary) return; hold = { x: e.clientX, t: audio.time(), far: false }; cv.setPointerCapture(e.pointerId); };
+      cv.onpointermove = e => { if (!hold) return; const dx = e.clientX - hold.x; if (Math.abs(dx) > 6) hold.far = true; if (hold.far) move(hold.t - dx * review.perPx); };
+      cv.onpointerup = e => { if (!hold) return; if (!hold.far) move(review.left + (e.clientX - cv.getBoundingClientRect().left) * review.perPx); hold = null; drop(); };   // a tap goes to that spot
+      cv.onpointercancel = () => { hold = null; drop(); };
+      $('#rv-close', el).onclick = () => { review = null; head(); fitScreen(); };
     }
     if (!A.Mic.running) { const g = $('#tr-gate', el); g.hidden = false; micGate(g, () => { g.hidden = true; }); }
   };
@@ -175,7 +195,7 @@ function mountTrace(el, o) {
     const now = A.getCtx().currentTime;
     let data, tEnd, toff = 0;
     if (review) {
-      if (audio && !audio.paused) { review.cursor = audio.currentTime; const p = $('#rv-pos', el); if (p) p.value = review.dur ? review.cursor / review.dur * 1000 : 0; }
+      if (audio && !moving) { review.cursor = audio.time(); const p = $('#rv-pos', el); if (p) p.value = review.cursor; }
       data = review.data; tEnd = Math.max(win * 0.6, review.cursor + win * 0.4); toff = review.off;
       const tl = $('#rv-time', el); if (tl) tl.textContent = fmt(review.cursor) + ' / ' + fmt(review.dur);
     } else if (rec && rec.owner === el) { data = rec.data; tEnd = now - rec.start; toff = rec.start; }
@@ -188,6 +208,7 @@ function mountTrace(el, o) {
     if (look) { data = G.data || []; tView = G.end + lag + 0.4; win2 = tView - (G.notes[0].t0 + lag - 0.4); tEnd = tView; }
     else if (G) tView = now + win * 0.34;
     const tStart = tView - win2;
+    if (review) { review.left = tStart; review.perPx = win2 / (W - 64); }
     const x = t => (t - tStart) / win2 * (W - 64);
     // listen first: during a run your pitch line and readout stay hidden
     const hide = (blind && !review) || (traceHush && !look);
@@ -318,5 +339,5 @@ function mountTrace(el, o) {
     }
   };
   draw();
-  cleanup.push(() => { cancelAnimationFrame(raf); mq.removeEventListener('change', recol); if (audio) audio.pause(); if (rec && rec.owner === el) { rec = null; A.Mic.stopRecording(); } });
+  cleanup.push(() => { cancelAnimationFrame(raf); mq.removeEventListener('change', recol); if (audio) audio.close(); if (rec && rec.owner === el) { rec = null; A.Mic.stopRecording(); } });
 }
