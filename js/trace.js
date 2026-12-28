@@ -78,7 +78,7 @@ function fromOklab([L, a, b]) {
   return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * q, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * q, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * q].map(toSrgb);
 }
 let gradCache = null;
-// The colour comes in quickly from 3¢ (a third of it by 8¢, half by 12¢) and is full at 25¢.
+// The colour comes in evenly from 3¢ and is full at 30¢, so small errors are only lightly tinted.
 // d: cents from the target. 99 or more marks a wrong note (shown in red).
 function devShade(d, col) {
   if (Math.abs(d) >= 99) return col.marksharp;
@@ -86,7 +86,7 @@ function devShade(d, col) {
   if (!gradCache || gradCache.key !== key) {
     const W0 = oklab(rgbOf(col.ink)), Sh = oklab(rgbOf(col.marksharp)), Fl = oklab(rgbOf(col.markflat));
     const mix = (A, B, t) => A.map((v, i) => v + (B[i] - v) * t);
-    const mk = C => { const t = []; for (let c = 0; c <= 100; c++) { const x = c / 2, [r, g, b] = fromOklab(mix(W0, C, clamp((x - 3) / 22, 0, 1) ** 0.7)); t.push(`rgb(${r},${g},${b})`); } return t; };
+    const mk = C => { const t = []; for (let c = 0; c <= 100; c++) { const x = c / 2, [r, g, b] = fromOklab(mix(W0, C, clamp((x - 3) / 27, 0, 1))); t.push(`rgb(${r},${g},${b})`); } return t; };
     gradCache = { key, sharp: mk(Sh), flat: mk(Fl) };   // half-cent steps, 0 to 50¢
   }
   const w = d - 100 * Math.round(d / 100);
