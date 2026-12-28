@@ -124,6 +124,7 @@ if (!state.pieceNotes) {
 }
 state.fw = Object.assign({ next: 1, maxClean: null, opts: {}, log: [] }, state.fw);
 state.sv = Object.assign({ next: 0 }, state.sv);
+state.shift = Object.assign({ next: 0, cycle: 0, days: 0, fin: 0, guides: true, log: {} }, state.shift);   // see shift.js
 const SV_ORDER = ['3rds', '4ths', '3note', '6ths'];
 /* Daily variety. Vibrato/finger work alternate strictly; the core scales' Day A/B and the scale variation are picked
    each day from what's left in their current round (both A and B every two practised days, all four variations

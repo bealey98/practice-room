@@ -15,6 +15,9 @@ const TAKES = [
   { id: 'scale2', name: 'Two octaves, normal speed', how: 'D major, two octaves, separate bows, at your usual speed.' },
   { id: 'slurred', name: 'Two octaves, slurred', how: 'The same, four notes to a bow.' },
   { id: 'arpeggio', name: 'Arpeggio with shifts', how: 'D major arpeggio, two octaves, up and down twice.' },
+  { id: 'shift-heard', name: 'Slow shifts, slide heard', how: 'D string, D major. E with the 1st finger, slide it slowly to G in 3rd position, then drop the 4th on C♯. Hold it, and come back the same way. Four times.' },
+  { id: 'shift-hidden', name: 'Slow shifts, slide hidden', how: 'The same shift, E to C♯ and back, with as little slide as you can. Hold each note for about two seconds. Four times.' },
+  { id: 'shift-swap', name: 'Shifts where the fingers swap', how: 'A string, D major. C♯ with the 2nd finger, shift to D with the 1st in 3rd position, and back. Four times trying not to let the pitch dip, then twice letting it dip on purpose.' },
   { id: 'fast', name: 'Fast détaché', how: 'Any easy pattern in fast separate notes for ten seconds.' },
   { id: 'mute', name: 'Practice mute', how: 'If you use a heavy mute: one octave of D major with it on. Otherwise skip this.' }
 ];

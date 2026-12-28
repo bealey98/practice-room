@@ -16,7 +16,8 @@ function vPractice(c) {
   if (st.kind === 'pieces') main += '<div class="panel" id="m-pieces"></div>';
   if (st.kind === 'sight') main += '<div class="panel" id="m-sight"></div>';
   if (st.kind === 'fingers') main += '<div class="panel" id="m-fingers"></div>';
-  const hasMain = ['tone', 'scales', 'scalevar', 'pieces', 'sight', 'fingers'].includes(st.kind);
+  if (st.kind === 'shift') main += '<div class="panel" id="m-shift"></div>';
+  const hasMain = ['tone', 'scales', 'scalevar', 'pieces', 'sight', 'fingers', 'shift'].includes(st.kind);
   if (!hasMain && !on.length) main += `<div class="hero"><div><div class="big tm ok" id="hero-tm">0:00</div><p class="muted">of ${fmtMin(st.min)}</p></div></div>`;
   const order = ['metro', 'drone', 'trace'].filter(t => on.includes(t));
   // wide landscape: the step's main thing on the left, tools stacked in a column on the right, all on one screen.
@@ -50,9 +51,11 @@ function vPractice(c) {
   if (st.kind === 'scales' || st.kind === 'scalevar') mountScalesStep($('#m-scales'), ctx, st);
   if (st.kind === 'pieces') mountPieces($('#m-pieces'), st);
   if (st.kind === 'fingers') mountFingers($('#m-fingers'), st);
+  if (st.kind === 'shift') mountShift($('#m-shift'));
   if (on.includes('metro')) mountMetro($('#p-metro'), st.kind === 'fingers' ? { key: 'fw' + fwDrill(), def: FW.TEMPO0[fwDrill()] } : { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
   if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
-  if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: stand || !!staged, compact: (stand || !!staged) && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: !['scales', 'scalevar', 'vibrato'].includes(st.kind) });
+  if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: stand || !!staged, compact: (stand || !!staged) && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: !['scales', 'scalevar', 'vibrato', 'shift'].includes(st.kind), shift: st.kind === 'shift' ? shiftLanes : null });
+  if (st.kind === 'shift') coverTrace();
   // tool switches along the bottom
   const dock = $('#dock');
   if (tools.length) {
@@ -83,6 +86,7 @@ function practiceContext(st) {
       }
     };
   }
+  if (st.kind === 'shift') return { drone: { key: st.id, get: () => pcOfName(state.settings.keyOfWeek), set: null, name: () => S.prettyName(state.settings.keyOfWeek), fixedLabel: 'the key note' }, lanes: () => { const s = nowShift(); return { tonic: s.tonic, mode: s.minor ? 'minor' : 'major', type: s.minor ? 'harmonic' : 'major' }; } };
   // in real music accidentals turn up all the time, so the trace aims at the nearest semitone (the key only sets
   // what just intonation is measured from)
   const chrom = ['pieces', 'study', 'sight'].includes(st.kind);

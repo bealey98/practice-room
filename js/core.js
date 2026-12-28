@@ -1,6 +1,6 @@
 /* Practice Room: Small helpers, icons, and the fixed data the app is built from. */
 'use strict';
-const VERSION = 46;   // set by tools/release.mjs
+const VERSION = 47;   // set by tools/release.mjs
 const S = window.Scales, A = window.Audio2;
 const $ = (q, el = document) => el.querySelector(q);
 const $$ = (q, el = document) => [...el.querySelectorAll(q)];
@@ -39,6 +39,7 @@ const KINDS = {
   basic:   { label: 'Metronome practice', tools: { metro: true, drone: false } },
   vibrato: { label: 'Vibrato', tools: { metro: true, trace: false }, dailyTempo: 120 },
   fingers: { label: 'Finger work', tools: { metro: true, trace: false } },
+  shift: { label: 'Shifting', tools: { trace: true, drone: false, metro: false } },
   scalevar: { label: 'Scale variations', tools: { drone: true, trace: true, metro: false } },
   scales:  { label: 'Scales and arpeggios', tools: { drone: true, trace: false, metro: false } },
   study:   { label: 'Étude / study', tools: { metro: false, drone: false, trace: false } },

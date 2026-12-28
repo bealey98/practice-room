@@ -113,6 +113,38 @@ function clipPlayer(blob, dur, onEnd) {
   const ready = blob ? blob.arrayBuffer().then(b => (dur > 300 ? new OfflineAudioContext(1, 1, 24000) : cx).decodeAudioData(b)).then(b => { if (gone) return; buf = b; if (want) start(); }) : Promise.reject(new Error('no sound'));
   return { ready, time, get playing() { return want; }, play() { cx.resume(); start(); }, pause() { at = time(); want = false; halt(); }, seek(t) { const on = want; at = time(); halt(); at = clamp(t, 0, dur); if (on) start(); }, close() { gone = true; want = false; halt(); buf = null; } };
 }
+// The trace while shifting: only the notes that matter, always the same range. Slides are grey dots; a note takes its
+// colour once it has settled.
+function drawShift(F, { g, W, H, x, col, data, hide, hud, review, name }) {
+  const y = m => H - (m - F.lo) / (F.hi - F.lo) * H, label = m => name(((m % 12) + 12) % 12) + (Math.floor(m / 12) - 1);
+  for (const n of F.lanes) {
+    const yy = y(n.tgt); g.strokeStyle = col.good; g.globalAlpha = n.main ? 0.4 : 0.22; g.lineWidth = n.main ? 5 : 1.5; g.beginPath(); g.moveTo(0, yy); g.lineTo(W - 58, yy); g.stroke(); g.globalAlpha = 1;
+    g.fillStyle = n.main ? col.ink : col.mute; g.fillText(label(n.m), W - 50, yy);
+  }
+  if (hud) hud.innerHTML = '';
+  if (!hide) {
+    const lab = SH.held(data, F.T); let from = 0; g.lineCap = 'round';
+    while (from < data.length) {   // one stretch at a time: held on a note, or on the way
+      const l = lab[from]; let to = from; while (to + 1 < data.length && lab[to + 1] === l) to++;
+      let pp = null; const off = l < 0 ? 0 : F.T[l].tgt; g.lineWidth = l < 0 ? 3 : 4.5; g.setLineDash(l < 0 ? [0.1, 7] : []); if (l < 0) { g.strokeStyle = col.mute; g.beginPath(); }
+      for (let i = l < 0 ? Math.max(0, from - 1) : from; i <= to; i++) {
+        const d = data[i]; if (d.midi == null || d.midi < F.lo - 1 || d.midi > F.hi + 1) { if (l >= 0) pp = null; continue; }
+        const p = [x(d.t), y(d.midi), d.t, d.midi], near = pp && d.t - pp[2] < (l < 0 ? 0.05 : 0.08);
+        if (l < 0) { if (near && Math.abs(d.midi - pp[3]) < 0.7) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }
+        else if (near) { g.strokeStyle = devShade((d.midi - off) * 100, col); g.beginPath(); g.moveTo(pp[0], pp[1]); g.lineTo(p[0], p[1]); g.stroke(); }
+        pp = p;
+      }
+      if (l < 0) g.stroke();
+      from = to + 1;
+    }
+    g.setLineDash([]);
+    const f0 = g.font; g.font = '700 15px ' + getComputedStyle(g.canvas).fontFamily; g.textAlign = 'center';
+    for (const n of SH.notes(data, F.T)) { const c = (n.land - F.T[n.l].tgt) * 100; if (Math.abs(c) <= 12 || n.role === 'g') continue; const yy = y(n.land); g.fillStyle = devShade(c, col); g.fillText((c > 0 ? '+' : '−') + Math.round(Math.abs(c)) + '¢', clamp(x(Math.min(n.t0 + 0.5, (n.t0 + n.t1) / 2)), 24, W - 80), yy > H - 34 ? yy - 18 : yy + 18); }
+    g.textAlign = 'left'; g.font = f0;
+    if (hud && !review && data.length) { const l = lab[data.length - 1], d = data[data.length - 1]; if (l >= 0 && d.midi != null) { const c = (d.midi - F.T[l].tgt) * 100; hud.innerHTML = `<b>${esc(name(((F.T[l].m % 12) + 12) % 12))}</b><span style="color:${devShade(c, col)}">${c >= 0 ? '+' : '−'}${Math.abs(c).toFixed(0)}¢</span>`; } }
+  }
+  if (review) { g.strokeStyle = col.ink; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x(review.cursor), 0); g.lineTo(x(review.cursor), H); g.stroke(); }
+}
 function mountTrace(el, o) {
   let review = null, blind = false, audio = null, moving = false;
   let spanNow = null;
@@ -183,6 +215,7 @@ function mountTrace(el, o) {
     if (!A.Mic.running) { const g = $('#tr-gate', el); g.hidden = false; micGate(g, () => { g.hidden = true; }); }
   };
   head();
+  el._cover = v => { if (blind !== v) { blind = v; head(); } };
   let col = colors(), center = null, vcenter = null, raf = 0;
   const mq = matchMedia('(prefers-color-scheme: dark)'), recol = () => { col = colors(); };
   mq.addEventListener('change', recol);
@@ -266,6 +299,7 @@ function mountTrace(el, o) {
       return;
     }
     const L = o.lanes(), info = laneInfo(L.tonic, L.mode, L.type), J = tuneTable();
+    if (o.shift) { drawShift(o.shift(), { g, W, H, x, col, data: data.filter(d => d.t > tStart - 0.6 && d.t <= tEnd), hide, hud, review, name: info.name }); return; }
     let span = H < 260 ? 7 : H < 360 ? 9 : 13;
     if (G) {   // follow the music: centre on the notes due around now
       const near = G.notes.filter(n => n.t1 + lag > now - 0.6 && n.t0 + lag < now + 1.2);

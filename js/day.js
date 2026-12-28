@@ -38,6 +38,14 @@ function pairTrills() {
   }
   state.trillV = 1; save();
 }
+// Shifting takes over from trills, before vibrato. Done once, and not on a day when trills have already been played.
+function shiftForTrills() {
+  if (state.shiftV) return;
+  const R = mainSess().steps, i = R.findIndex(x => x.kind === 'basic' && x.withId && /trill/i.test(x.name)), t = R[i], p = t && state.day && state.day.prog[t.id];
+  if (p && (p.el > 0 || p.done)) return;
+  if (t) R[i] = { id: uid(), name: 'Shifting', min: t.min, kind: 'shift', note: '', withId: t.withId };
+  state.shiftV = 1; save();
+}
 function ensureDay() {
   const k = dayKey();
   if (state.day && state.day.date === k) return false;
@@ -49,10 +57,11 @@ function ensureDay() {
   const prev = state.day, prevSteps = prev ? sess().steps : [], did = kind => { if (!prev || !prev.prog) return false; return prevSteps.some(s => s.kind === kind && prev.prog[s.id] && prev.prog[s.id].el > 60); };
   if (prev) {
     schedCommit(prev, did);
+    if (prev.shift && did('shift')) state.shift = SH.advance(state.shift, prev.shift);
     // an alternating section only gives up its turn once it has been practised
     for (const g of altGroups(prevSteps)) { const id = (prev.alt || {})[g]; if (id && prev.prog[id] && prev.prog[id].el > 60) (state.altLast = state.altLast || {})[g] = id; }
   }
-  state.day = null; lighterSaturday();
+  state.day = null; lighterSaturday(); shiftForTrills();
   state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
   pickAlts();
   schedPlan();
