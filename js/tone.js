@@ -254,8 +254,6 @@ function mountTone(el, st) {
       lastStrDraw = performance.now();
       $$('#tn-str button', el).forEach((b, i) => { const n = STR[i], v = dy.longBows[n]; b.classList.toggle('on', i === dy.longBows.i); b.innerHTML = `${v >= LB_PER ? '✓ ' : ''}${n} <small class="muted">${fmtS(Math.min(v, LB_PER))}</small>`; });
     }
-    // four minutes into the step, suggest moving on to shapes if long bows aren't finished (once a day)
-    if (long() && !dy.lbHint && elapsed(st) >= 240) { dy.lbHint = true; save(); toast('Four minutes in: time for Shapes'); }
     const g = $('#tn-g', el); if (!g || !s.toneLive) return;
     const cal = $('#tn-cal', el);
     if (cal && calib) drawCal(cal);
