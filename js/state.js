@@ -124,7 +124,12 @@ if (!state.pieceNotes) {
 }
 state.fw = Object.assign({ next: 1, maxClean: null, opts: {}, log: [] }, state.fw);
 state.sv = Object.assign({ next: 0 }, state.sv);
-state.shift = Object.assign({ next: 0, cycle: 0, days: 0, fin: 0, guides: true, log: {} }, state.shift);   // see shift.js
+state.shift = Object.assign({ days: 0, fin: 0, guides: true, log: {}, mine: [], round: { same: {}, diff: {} }, mode: {}, str: {} }, state.shift);   // see shift.js
+if (!state.shift.lv) {   // it was a fixed list, with results kept string by string
+  state.shift.lv = { ...SH.START }; delete state.shift.next; delete state.shift.cycle; state.shift.fin %= 4;
+  const log = {}; for (const [id, days] of Object.entries(state.shift.log)) { const k = id.split('-').slice(0, 2).join('-'); log[k] = [...(log[k] || []), ...days].sort((a, b) => a.d < b.d ? -1 : 1).slice(-12); }
+  state.shift.log = log;
+}
 const SV_ORDER = ['3rds', '4ths', '3note', '6ths'];
 /* Daily variety. Vibrato/finger work alternate strictly; the core scales' Day A/B and the scale variation are picked
    each day from what's left in their current round (both A and B every two practised days, all four variations
@@ -160,12 +165,12 @@ const svMinor = pat => { const m = (state.sv.minor || {})[pat]; return m != null
 function schedState() { return (state.sched = Object.assign({ round: {}, last: {}, streak: {}, hist: [] }, state.sched)); }
 function schedPlan() {
   const d = state.day, sc = schedState();
-  const vib = sess().steps.find(x => x.alt === 'vib' && d.alt && d.alt.vib === x.id), v = vib ? vib.kind : 'vibrato';
+  const vib = sess().steps.find(x => x.alt === 'vib' && d.alt && d.alt.vib === x.id), v = vib && vib.kind === 'fingers' ? 'fingers' : 'vibrato';   // (shifting counts as a vibrato day, as it always has)
   const pk = schedPick(sc, v);
   d.svPat = pk.sv; d.coreAB = pk.ab; d.svSc = null; d.coreReview = null; if (pk.fw != null && !d.fwDrill) d.fwDrill = pk.fw;
 }
 function schedCommit(prev, did) {
-  const steps = (sessById(prev.plan) || mainSess()).steps, sc = schedState(), vib = steps.find(x => x.alt === 'vib' && prev.alt && prev.alt.vib === x.id), v = vib ? vib.kind : null;
+  const steps = (sessById(prev.plan) || mainSess()).steps, sc = schedState(), vib = steps.find(x => x.alt === 'vib' && prev.alt && prev.alt.vib === x.id), v = vib ? vib.kind === 'fingers' ? 'fingers' : 'vibrato' : null;
   const put = (c, x) => { if (x == null) return; (sc.round[c] = sc.round[c] || []).push(x); sc.streak[c] = sc.last[c] === x ? (sc.streak[c] || 1) + 1 : 1; sc.last[c] = x; };
   const split = steps.some(x => x.kind === 'scales' && x.split);
   const ab = prev.coreAB && split && did('scales') ? prev.coreAB : null, sv = prev.svPat && did('scalevar') ? prev.svPat : null, fw = v === 'fingers' && prev.fwDrill && did('fingers') ? prev.fwDrill : null;
@@ -195,7 +200,13 @@ function altPick(base, g) {
 // A step can go along with one that alternates (withId): it's in on the days that one is, so trills and vibrato together
 // take turns with finger work.
 const partnerOf = (base, x) => (x.withId && base.find(q => q.id === x.withId && q.alt)) || null;
-const altName = (base, m) => [...base.filter(x => x.withId === m.id), m].map((x, i) => i ? x.name.charAt(0).toLowerCase() + x.name.slice(1) : x.name).join(' and ');
+// every: 2 on such a step means only every other time. Whether it's in today is settled at the start of the day.
+const inToday = x => !x.every || !!(state.day && state.day.withIn && state.day.withIn[x.id]);
+// less: { withId, by } on a step means it's that many minutes shorter on days with the other one. (A shorter copy stands
+// in for the step, always the same object, so it can be compared.)
+const shorter = new WeakMap();
+function trimmed(x, by) { let y = shorter.get(x); if (!y) shorter.set(x, y = {}); Object.keys(y).forEach(k => { if (!(k in x)) delete y[k]; }); return Object.assign(y, x, { min: Math.max(1, x.min - by) }); }
+const altName = (base, m) => base.filter(x => x === m || x.withId === m.id && inToday(x)).map((x, i) => i ? x.name.charAt(0).toLowerCase() + x.name.slice(1) : x.name).join(' and ');
 const altGroups = base => [...new Set(base.filter(x => x.alt).map(x => x.alt))].filter(g => base.filter(x => x.alt === g).length > 1);
 // a new day (or a session not used yet today) takes the next member of each group after the one last practised
 function pickAlts() {
@@ -205,7 +216,13 @@ function pickAlts() {
     const last = ms.findIndex(x => x.id === state.altLast[g]);
     // the first time, finger work goes first
     d.alt[g] = last < 0 ? (ms.find(x => x.kind === 'fingers') || ms[0]).id : ms[(last + 1) % ms.length].id;
-  }
+  }  for (const x of steps) if (x.every) { d.withIn = d.withIn || {}; if (!(x.id in d.withIn)) d.withIn[x.id] = !(state.withLast || {})[x.id]; }
+}
+// put a step that comes every other time into today, or take it out, keeping your place
+function setIn(x, on) {
+  const d = state.day, cur = curStep(), was = d.running; pauseTimer(); (d.withIn = d.withIn || {})[x.id] = on;
+  const j = cur ? state.steps.findIndex(q => q.id === cur.id) : -1; d.idx = j >= 0 ? j : Math.max(0, state.steps.findIndex(q => !prog(q.id).done));
+  d.finished = d.tuned && state.steps.every(q => prog(q.id).done); if (was && !d.finished) startTimer(); save();
 }
 // swap today's member of a group, keeping your place
 function swapAlt(g) {
@@ -226,7 +243,8 @@ Object.defineProperty(state, 'steps', {
     const base = sess().steps; if (!base.some(x => x.alt)) return base;
     // (one already practised today stays in, so its time still counts)
     const began = x => { const p = state.day && state.day.prog && state.day.prog[x.id]; return !!p && (p.el > 0 || p.done); };
-    return base.filter(x => { if (x.alt) return altPick(base, x.alt) === x.id; const p = partnerOf(base, x); return !p || altPick(base, p.alt) === p.id || began(x); });
+    const list = base.filter(x => { if (x.alt) return altPick(base, x.alt) === x.id || began(x); const p = partnerOf(base, x); return !p || altPick(base, p.alt) === p.id && inToday(x) || began(x); });
+    return list.map(x => x.less && list.some(q => q.id === x.less.withId) ? trimmed(x, x.less.by) : x);
   }
 });
 state.sight = Object.assign({ grade: 3, played: {} }, state.sight);

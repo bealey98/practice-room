@@ -46,6 +46,24 @@ function shiftForTrills() {
   if (t) R[i] = { id: uid(), name: 'Shifting', min: t.min, kind: 'shift', note: '', withId: t.withId };
   state.shiftV = 1; save();
 }
+// Shifting gets a ten-minute block, taking turns with finger work. Vibrato joins it every other time, and on those days
+// the études are five minutes shorter, so every day is as long as before. Done once, and not on a day that has already
+// used either of them.
+function longerShifting() {
+  if (state.shiftLongV || !state.shiftV) return;
+  const R = mainSess().steps, v = R.find(x => x.kind === 'vibrato' && x.alt === 'vib'), sh = v && R.find(x => x.kind === 'shift' && x.withId === v.id), et = R.find(x => x.kind === 'study');
+  const d = state.day, used = x => { const p = d && x && d.prog[x.id]; return !!p && (p.el > 0 || p.done); };
+  if (used(sh) || used(v)) return;
+  if (sh) {
+    const cur = d && curStep();
+    Object.assign(sh, { min: sh.min + v.min, alt: 'vib' }); delete sh.withId; delete v.alt; Object.assign(v, { withId: sh.id, every: 2 });
+    if (et && et.min > v.min + 5) et.less = { withId: v.id, by: v.min };
+    for (const o of [state.altLast, d && d.alt]) if (o && o.vib === v.id) o.vib = sh.id;
+    (state.withLast = state.withLast || {})[v.id] = true;   // the last one had vibrato, so the next is shifting alone
+    if (d) { pickAlts(); d.idx = Math.max(0, cur ? state.steps.findIndex(x => x.id === cur.id) : 0); }
+  }
+  state.shiftLongV = 1; save();
+}
 function ensureDay() {
   const k = dayKey();
   if (state.day && state.day.date === k) return false;
@@ -57,11 +75,13 @@ function ensureDay() {
   const prev = state.day, prevSteps = prev ? sess().steps : [], did = kind => { if (!prev || !prev.prog) return false; return prevSteps.some(s => s.kind === kind && prev.prog[s.id] && prev.prog[s.id].el > 60); };
   if (prev) {
     schedCommit(prev, did);
-    if (prev.shift && did('shift')) state.shift = SH.advance(state.shift, prev.shift);
+    if (prev.shift && prev.shift.a.key && did('shift')) state.shift = SH.advance(state.shift, prev.shift);
+    // one that comes every other time: was it in, the last time its partner was practised?
+    for (const x of prevSteps) { const p = x.every && partnerOf(prevSteps, x); if (p && prev.prog[p.id] && prev.prog[p.id].el > 60) (state.withLast = state.withLast || {})[x.id] = !!(prev.withIn || {})[x.id] || !!(prev.prog[x.id] && prev.prog[x.id].el > 60); }
     // an alternating section only gives up its turn once it has been practised
     for (const g of altGroups(prevSteps)) { const id = (prev.alt || {})[g]; if (id && prev.prog[id] && prev.prog[id].el > 60) (state.altLast = state.altLast || {})[g] = id; }
   }
-  state.day = null; lighterSaturday(); shiftForTrills();
+  state.day = null; lighterSaturday(); shiftForTrills(); longerShifting();
   state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
   pickAlts();
   schedPlan();

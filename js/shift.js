@@ -1,16 +1,22 @@
-/* Shifting: the shifts to practise, how they are written, and listening to them. Two a day, taken in turn from a list
-   of 24 shared out the way professionals actually shift (counted from the TNUA fingering dataset: which fingers, which
-   positions, which string). Everything is on one string between 1st and 5th position, in the key of the week, and the
-   note always moves the same way as the hand.
+/* Shifting: the shifts to practise, how they are written, and listening to them. Two a day, one on the same finger and
+   one changing finger, each from its own loop. A shift is off, on (once a loop) or in focus (three times), and the loop
+   is as long as those add up to. The ones on to begin with follow how professionals actually shift (counted from the
+   TNUA fingering dataset). Everything is on one string between 1st and 5th position, and the note always moves the same
+   way as the hand. Shifts follow the key of the week, except those added from a piece, which keep their own notes.
    The lower-numbered finger does the sliding. Going to a higher finger it slides to its new place and the other finger
    drops on. Going to a lower one it closes up behind the finger that's down and takes over on the same note before
    sliding on, so the pitch never dips where they swap.
    No screen or saved state in here: shift-view.js does that. */
 (function (root) {
   const S = () => root.Scales;
-  // fingers, positions, string; in the order they come round
-  const TURNS = ['11-13-A', '14-12-E', '21-13-E', '22-34-A', '12-13-A', '32-13-E', '13-13-A', '33-23-D', '11-12-D', '24-34-A', '21-13-A', '13-12-E',
-    '14-13-D', '22-13-E', '12-23-A', '34-12-E', '11-23-E', '23-35-A', '32-13-G', '14-34-E', '21-35-E', '34-34-A', '12-12-D', '31-14-G'];
+  // what there is to choose from, as fingers-positions: '14-13' is 1st finger to 4th, 1st position to 3rd. Changing from
+  // the 4th finger is so rare (under 1%) that it's left to shifts from pieces.
+  const PAIRS = { same: ['11', '22', '33', '44'], diff: ['12', '13', '14', '21', '23', '24', '31', '32', '34'] };
+  const POS = ['12', '13', '14', '15', '23', '24', '25', '34', '35', '45'];
+  const works = (f, p) => +f[1] + +p[1] > +f[0] + +p[0];   // the note has to go up when the hand does
+  const START = { '11-12': 3, '11-13': 3, '11-23': 1, '22-13': 3, '22-34': 1, '33-13': 1, '33-23': 1, '44-34': 1,
+    '21-13': 3, '21-35': 1, '12-12': 1, '12-13': 1, '12-23': 1, '13-12': 1, '13-13': 1, '14-12': 1, '14-13': 1, '14-34': 1, '23-13': 1, '24-34': 1, '32-13': 1, '34-12': 1, '34-34': 1 };
+  const STRS = 'EADAEAEG';   // the strings a shift goes round, about as often as real shifts are on them
   const OPEN = { G: [4, 3], D: [1, 4], A: [5, 4], E: [2, 5] };   // letter (C = 0) and octave of each open string
   const PC = [0, 2, 4, 5, 7, 9, 11], ROMAN = ['', 'I', 'II', 'III', 'IV', 'V'], ORD = ['', '1st', '2nd', '3rd', '4th', '5th'];
   const parse = id => { const [f, p, str] = id.split('-'); return { id, a: +f[0], b: +f[1], p: +p[0], q: +p[1], str }; };
@@ -50,7 +56,10 @@
       bars.push(out.trim());
     };
     const { n1, n2, low, high, kind, guide } = s, sl = n => ({ ...n, slide: true });
-    seq('Travel', [low, sl(high), sl(low)], 2);
+    // Travel: slide up and stay, slide back and stay, then up and back. The long notes are for vibrato.
+    const T = (list, open) => { w.bar(); let out = open || ''; list.forEach(([x, len, from, tie]) => { const at = i++; out += (tie === '(' ? '(' : '') + (len === 1 ? w.n(x, 1, { pos: open && at < 2 ? undefined : false }) : '"^vib."' + w.n(x, len, { f: false, pos: false })) + (tie === ')' ? ')' : '') + ' '; if (from) slides.push([at - 1, at]); }); bars.push(out.trim()); };
+    T([[low, 1, 0, '('], [high, 1, 1, ')'], [high, 2]], '"^Travel"'); T([[high, 1, 0, '('], [low, 1, 1, ')'], [low, 2]]);
+    T([[low, 1, 0, '('], [high, 1, 1, ')'], [high, 1, 0, '('], [low, 1, 1, ')']]); T([[low, 3]]);
     if (kind === 'up') seq('Place', guides ? [n1, { g: guide, gs: true }, n2, { g: guide }, sl(n1)] : [n1, n2, n1], 2);
     if (kind === 'swap') seq('Swap', guides ? [n1, { g: guide }, sl(n2), { g: guide, gs: true }, n1] : [n1, n2, n1], 2);
     seq('Hide', [n1, n2, n1], 4);
@@ -66,13 +75,13 @@
   // ---------- words
   function how(s) {
     const g = s.guide && nameOf(s.guide), t = s.t, a = s.a, b = s.b, n1 = nameOf(s.n1), n2 = nameOf(s.n2);
-    if (s.kind === 'same') return `Finger ${t} makes the whole journey, light on the string and all in one bow. Let the slide be heard in Travel, then lose it in Hide.`;
+    if (s.kind === 'same') return `Finger ${t} makes the whole journey, light on the string. Let the slide be heard in Travel, then lose it in Hide.`;
     if (s.kind === 'up') return `Finger ${t} does the sliding: up to ${g}, then ${b} drops on ${n2}. Coming back, ${b} lifts and ${t} slides home to ${n1}.`;
     return `Finger ${t} closes up behind ${a}, takes over on ${n1}, and slides on up to ${n2} without the pitch dipping. Coming back, slide ${t} down to ${n1}, then ${a} takes over there.`;
   }
-  const REMIND = ['Let the finger go as light as a harmonic while it moves.', 'Hear the note in your head before you leave for it.', 'Going up, the thumb goes with the hand. Coming down, the thumb leads.', 'Slow music wants a slow shift: slide, don’t jump.', 'Shift on the old bow, so the new note starts cleanly on the new one.'];
+  const REMIND = ['Let each long note settle first, then vibrate it.', 'Let the finger go as light as a harmonic while it moves.', 'Hear the note in your head before you leave for it.', 'Going up, the thumb goes with the hand. Coming down, the thumb leads.', 'Slow music wants a slow shift: slide, don’t jump.', 'Shift on the old bow, so the new note starts cleanly on the new one.'];
   const FINISH = {
-    settle: { name: 'Settle and vibrate', how: () => 'Shift up, let the note settle, then let a slow vibrato start by itself. Straight on to vibrato after this.' },
+    settle: { name: 'Settle and vibrate', how: () => 'Shift up, let the note settle, then let a slow vibrato start by itself. Let the finger go still again before you shift back.' },
     ring: { name: 'Ring check', how: s => `Shift up to ${nameOf(s.n2)} and listen: when it’s right, the open ${S().LETTERS[s.n2.li]} rings along with it.` },
     ghost: { name: 'Ghost shift', how: () => 'Do the whole shift with the finger only touching the string, as for a harmonic. Then once normally, keeping the hand as loose.' },
     phrase: { name: 'In a phrase', how: () => 'The shift inside a scrap of scale, all in one bow. The rest should sound as if nothing happened in the middle.' },
@@ -83,21 +92,59 @@
   const rings = s => s.n2.acc === 0 && 'GDAE'.includes(S().LETTERS[s.n2.li]) && S().LETTERS[s.n2.li] !== s.str;
 
   // ---------- which ones today
-  // R = { next, cycle, days, fin, log }. One of the two is in the major and the other in the minor, and each shift swaps
-  // over the next time round. Every fourth day the second one is the least accurate so far, if any needs it; the turn it
-  // displaced comes next time.
-  function plan(R) {
-    const at = k => { const i = R.next + k; return { id: TURNS[i % 24], minor: (i + R.cycle + Math.floor(i / 24)) % 2 === 1 }; };
-    const a = at(0), weak = R.days % 4 === 3 ? weakest(R.log, a.id) : null, b = { id: weak || at(1).id, minor: !a.minor, ...(weak ? { weak: true } : {}) };
-    return { a, b, used: weak ? 1 : 2, fin: FIN_ORDER[R.fin % 5] };
+  // R = { lv, mine, round, mode, str, days, fin, log }. lv: how many times a loop each shift comes up, by '14-13'. mine:
+  // the ones from pieces, { key, id, tonic, minor, lv }. round: what this time round each loop has already had.
+  const groupOf = key => { const f = (key.match(/(\d)(\d)-/) || []).slice(1); return f[0] === f[1] ? 'same' : 'diff'; };
+  const entries = (R, g) => [...PAIRS[g].flatMap(f => POS.map(p => f + '-' + p)).filter(k => R.lv[k]).map(key => ({ key, lv: R.lv[key] })), ...R.mine.filter(m => m.lv && groupOf(m.id) === g)];
+  // the order they come round in: each one's turns are spread evenly over the loop
+  function loop(E) { return E.flatMap((x, i) => Array.from({ length: x.lv }, (_, k) => ({ key: x.key, at: (k + (i * 0.618034) % 1) / x.lv, i }))).sort((x, y) => x.at - y.at || x.i - y.i).map(x => x.key); }
+  // the next n of a loop: the first turns that haven't been had this time round
+  function upNext(R, g, n = 1) {
+    const L = loop(entries(R, g)), had = { ...R.round[g] }, out = []; if (!L.length) return out;
+    for (let r = 0; out.length < n; r++) { const seen = {}; for (const k of L) { seen[k] = (seen[k] || 0) + 1; if ((r ? 0 : had[k] || 0) < seen[k]) { out.push(k); if (out.length === n) break; } } }
+    return out;
   }
-  function advance(R, day) { const n = R.next + day.used; return { ...R, next: n % 24, cycle: R.cycle + (n >= 24 ? 1 : 0), days: R.days + 1, fin: (R.fin + 1) % 5 }; }
+  // one of a loop's shifts on a given day: its string moves on each time, and it swaps between major and minor
+  function dress(R, key, not) {
+    const m = R.mine.find(x => x.key === key); if (m) return { key, id: m.id, tonic: m.tonic, minor: m.minor, own: true, planned: true };
+    const n = R.str[key] || 0, off = [...key].reduce((a, c) => a + c.charCodeAt(0), 0), was = R.mode[key] || '';
+    let minor = was ? was.slice(-1) === 'M' : off % 2 === 1;
+    // one of each a day, unless this shift has already had that one twice running
+    if (not != null && minor === not && was !== (not ? 'MM' : 'mm')) minor = !not;
+    return { key, id: key + '-' + STRS[(n + off) % STRS.length], minor, planned: true };
+  }
+  // vib: whether there's a vibrato section today. Without one, the finish is always for vibrato
+  function plan(R, vib) {
+    const s = upNext(R, 'same', 2), d = upNext(R, 'diff', 2), a = dress(R, s[0] || d[1] || d[0]), b = dress(R, d[0] || s[1] || s[0], a.minor);
+    return { a, b, fin: vib ? FIN_ORDER[1 + R.fin % 4] : 'settle' };
+  }
+  // after a day's shifting. One you swapped out for the day keeps its turn for next time
+  function advance(R, day) {
+    const N = { ...R, round: { same: { ...R.round.same }, diff: { ...R.round.diff } }, mode: { ...R.mode }, str: { ...R.str }, days: R.days + 1, fin: day.fin === 'settle' ? R.fin : (R.fin + 1) % 4 };
+    for (const x of [day.a, day.b]) {
+      if (!x || !x.planned) continue; const g = groupOf(x.key);
+      N.round[g][x.key] = (N.round[g][x.key] || 0) + 1; N.str[x.key] = (N.str[x.key] || 0) + 1; if (!x.own) N.mode[x.key] = ((N.mode[x.key] || '') + (x.minor ? 'm' : 'M')).slice(-2);
+      if (entries(N, g).every(e => (N.round[g][e.key] || 0) >= e.lv)) N.round[g] = {};
+    }
+    return N;
+  }
   const mean = a => a.reduce((x, y) => x + y, 0) / a.length;
-  function weakest(log, not) {
-    let best = null;
-    for (const [id, days] of Object.entries(log || {})) { const e = days.slice(-3).flatMap(d => [...d.up, ...d.dn]); if (id === not || e.length < 4) continue; const m = mean(e.map(Math.abs)); if (m >= 12 && (!best || m > best.m)) best = { id, m }; }
-    return best && best.id;
+  // how far out a shift has been lately, on average (null if there isn't enough to go on)
+  function lately(log, key) { const e = ((log || {})[key] || []).slice(-3).flatMap(d => [...d.up, ...d.dn]); return e.length < 4 ? null : mean(e.map(Math.abs)); }
+
+  // ---------- picking one off the string: a note is { j: steps above the open string by letter, acc }
+  const pickNote = (str, j, acc) => { const [li0, o0] = OPEN[str], k = li0 + j, li = k % 7, oct = o0 + Math.floor(k / 7); return { j, acc, li, oct, midi: 12 * (oct + 1) + PC[li] + acc }; };
+  const openMidi = str => 12 * (OPEN[str][1] + 1) + PC[OPEN[str][0]];
+  // the ways of writing the note so many semitones above the open string
+  const spellings = (str, semi) => { const out = []; for (let j = 1; j <= 8; j++) for (const acc of [0, 1, -1]) if (pickNote(str, j, acc).midi === openMidi(str) + semi) out.push({ j, acc }); return out.sort((x, y) => Math.abs(x.acc) - Math.abs(y.acc) || y.acc - x.acc); };
+  const posFor = (n, f) => n.j - f + 1;
+  // the shift between two notes with these fingers, or null if it isn't one the drill can use
+  function pickId(str, n1, f1, n2, f2) {
+    const p = posFor(n1, f1), q = posFor(n2, f2); if (p < 1 || q > 5 || q <= p || n2.j <= n1.j || pickNote(str, n2.j, n2.acc).midi <= pickNote(str, n1.j, n1.acc).midi) return null;
+    return `${f1}${f2}-${p}${q}-${str}`;
   }
+  // the keys (from a list of [tonic, minor]) that have both notes
+  function keysWith(id, n1, n2, keys) { return keys.filter(([k, m]) => { const s = make(id, k, m); return s.n1.acc === n1.acc && s.n2.acc === n2.acc && s.high.midi > s.low.midi && (!s.guide || s.guide.midi >= s.n1.midi && s.guide.midi <= s.n2.midi); }); }
 
   // ---------- listening (frames are { t, midi }, oldest first; midi null where there was no clear note)
   const med = a => { const s = a.slice().sort((x, y) => x - y); return s.length ? s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2 : null; };
@@ -195,5 +242,5 @@
     return { say, tips: tips.slice(0, 2), up, dn, dips, swaps: swaps.length, travel };
   }
 
-  root.SH = { TURNS, ORD, FINISH, FIN_ORDER, REMIND, parse, make, music, phrase, how, title, nameOf, fingersOf, rings, plan, advance, weakest, targets, held, notes, shifts, verdict };
+  root.SH = { PAIRS, POS, START, works, groupOf, entries, loop, upNext, dress, lately, pickNote, openMidi, spellings, posFor, pickId, keysWith, ORD, FINISH, FIN_ORDER, REMIND, parse, make, music, phrase, how, title, nameOf, fingersOf, rings, plan, advance, targets, held, notes, shifts, verdict };
 })(typeof window !== 'undefined' ? window : globalThis);

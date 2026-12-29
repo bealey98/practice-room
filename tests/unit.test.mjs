@@ -101,12 +101,10 @@ function trip(s, { n = 3, up = 0, dn = 0, slide = 0.5, hold = 1.2, dip = 0, fix 
 const D7 = () => SH.make('14-13-D', 'D', false), SWAP = () => SH.make('21-13-A', 'D', false);
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} not near ${b}`);
 
-test('the shifts: always between 1st and 5th position on one string, and the note goes the way the hand goes', () => {
-  assert.equal(SH.TURNS.length, 24);
-  const count = f => SH.TURNS.reduce((a, id) => { const k = f(SH.parse(id)); a[k] = (a[k] || 0) + 1; return a; }, {});
-  assert.deepEqual(count(s => s.a + '' + s.b), { 11: 3, 14: 3, 21: 3, 22: 2, 12: 3, 32: 2, 13: 2, 33: 1, 24: 1, 34: 2, 23: 1, 31: 1 });
-  SH.TURNS.forEach((id, i) => { const p = SH.parse(id), q = SH.parse(SH.TURNS[(i + 1) % 24]); assert.ok(p.a + '' + p.b !== q.a + '' + q.b, 'two alike in a row at ' + i); });
-  for (const id of new Set(SH.TURNS)) for (const [k, m] of KEYS) {
+const IDS = ['same', 'diff'].flatMap(g => SH.PAIRS[g].flatMap(f => SH.POS.filter(p => SH.works(f, p)).map(p => f + '-' + p))), ALL = IDS.flatMap(k => [...'GDAE'].map(q => k + '-' + q));
+test('every shift there is to choose: between 1st and 5th position on one string, and the note goes the way the hand goes', () => {
+  assert.equal(IDS.length, 115);
+  for (const id of ALL) for (const [k, m] of KEYS) {
     const s = SH.make(id, k, m), open = { G: 55, D: 62, A: 69, E: 76 }[s.str], w = `${id} in ${k}${m ? 'm' : ''}`;
     assert.ok(s.p >= 1 && s.q <= 5 && s.p < s.q, w); assert.ok(s.a >= 1 && s.a <= 4 && s.b >= 1 && s.b <= 4, w);
     assert.ok(s.n2.midi > s.n1.midi && s.high.midi > s.low.midi && s.low.midi > open, w);
@@ -120,22 +118,55 @@ test('the shifts: always between 1st and 5th position on one string, and the not
 });
 test('the shifts are written correctly', () => {
   const s = SWAP(), M = SH.music(s);
-  assert.equal(M.abc.split('\n')[4], '"^Travel"!1!"_I"B2 !1!"_III"d2 !1!"_I"B2 | "^Swap"!2!"_I"c2 !1!c1 !1!"_III"d2 !1!c1 !2!"_I"c2 | "^Hide"!2!"_I"c4 !1!"_III"d4 !2!"_I"c4 |]');
-  assert.deepEqual([...M.slides].map(x => [...x]), [[0, 1], [1, 2], [4, 5], [5, 6]]); assert.deepEqual([...M.small], [4, 6]);
+  assert.equal(M.abc.split('\n')[4], '"^Travel"(!1!"_I"B1 !1!"_III"d1) "^vib."d2 | (!1!d1 !1!B1) "^vib."B2 | (!1!B1 !1!d1) (!1!d1 !1!B1) | "^vib."B3 | "^Swap"!2!"_I"c2 !1!c1 !1!"_III"d2 !1!c1 !2!"_I"c2 | "^Hide"!2!"_I"c4 !1!"_III"d4 !2!"_I"c4 |]');
+  assert.deepEqual([...M.slides].map(x => [...x]), [[0, 1], [3, 4], [6, 7], [8, 9], [12, 13], [13, 14]]); assert.deepEqual([...M.small], [12, 14]);
   assert.match(SH.music(SH.make('21-13-A', 'D', true)).abc, /K:Dm\n.*"\^Swap"!2!"_I"\^c2 !1!c1 /); assert.match(SH.how(s), /takes over on C♯, and slides on up to D without the pitch dipping/);
   assert.equal(SH.title(D7()), '1st finger to 4th · 1st to 3rd position · D string'); assert.ok(SH.rings(SWAP()) && !SH.rings(D7()));
 });
-test('two shifts a day, one major and one minor, through all 24, and the weak one comes back', () => {
-  let R = { next: 0, cycle: 0, days: 0, fin: 0, log: {} }; const seen = {};
-  for (let d = 0; d < 24; d++) { const p = SH.plan(R); assert.ok(p.a.minor !== p.b.minor && p.a.id !== p.b.id); [p.a, p.b].forEach(x => { (seen[x.id] = seen[x.id] || []).push(x.minor); }); R = SH.advance(R, p); }
-  assert.deepEqual([R.next, R.cycle], [0, 2]); for (const id of SH.TURNS) assert.ok(new Set(seen[id]).size === 2, id + ' in both');
-  R = { next: 0, cycle: 0, days: 0, fin: 0, log: { '13-13-A': [{ d: 'x', up: [20, 25, 18], dn: [3, 4] }], '14-12-E': [{ d: 'x', up: [2, 5], dn: [3, 4] }] } }; const all = [];
-  for (let d = 0; d < 28; d++) { const p = SH.plan(R); assert.equal(!!p.b.weak, d % 4 === 3 && p.a.id !== '13-13-A', 'day ' + d); assert.ok(p.a.minor !== p.b.minor && p.a.id !== p.b.id); if (p.b.weak) assert.equal(p.b.id, '13-13-A'); all.push(p.a.id, ...(p.b.weak ? [] : [p.b.id])); R = SH.advance(R, p); }
-  assert.deepEqual(all.slice(0, 48), [...SH.TURNS, ...SH.TURNS], 'nothing is missed out');
+const fresh = o => ({ lv: { ...SH.START }, mine: [], round: { same: {}, diff: {} }, mode: {}, str: {}, days: 0, fin: 0, log: {}, ...o });
+const run30 = (R, days, vib = d => d % 2 === 1) => { const out = []; for (let d = 0; d < days; d++) { const p = SH.plan(R, vib(d)); out.push(p); R = SH.advance(R, p); } return [out, R]; };
+const tally = a => a.reduce((o, k) => { o[k] = (o[k] || 0) + 1; return o; }, {});
+test('each day has one shift on the same finger and one changing finger, from loops as long as their frequencies add up to', () => {
+  const [days, end] = run30(fresh(), 14 * 17), a = days.map(x => x.a.key), b = days.map(x => x.b.key), of = g => Object.fromEntries(Object.entries(SH.START).filter(([k]) => SH.groupOf(k) === g));
+  for (let i = 0; i < a.length; i += 14) assert.deepEqual(tally(a.slice(i, i + 14)), of('same')); for (let i = 0; i < b.length; i += 17) assert.deepEqual(tally(b.slice(i, i + 17)), of('diff'));
+  assert.deepEqual(JSON.parse(JSON.stringify(end.round)), { same: {}, diff: {} });
+  for (const L of [a, b]) for (let i = 1; i < L.length; i++) assert.notEqual(L[i], L[i - 1], 'the same shift twice running');
+  // focus is spread through the loop
+  const at = b.slice(0, 34).map((k, i) => k === '21-13' ? i : -1).filter(i => i >= 0); for (let i = 1; i < at.length; i++) assert.ok(at[i] - at[i - 1] >= 5 && at[i] - at[i - 1] <= 7, at.join());
+  // every shift is met in the major and the minor, most days have one of each, and it moves round the strings
+  const seen = {}; days.forEach(d => [d.a, d.b].forEach(x => { const q = seen[x.key] = seen[x.key] || { M: 0, m: 0, s: '' }; q[x.minor ? 'm' : 'M']++; q.s += x.id.slice(-1); }));
+  for (const [k, q] of Object.entries(seen)) assert.ok(q.M / (q.M + q.m) > 0.3 && q.M / (q.M + q.m) < 0.7, k + JSON.stringify(q)); assert.ok(days.filter(d => d.a.minor !== d.b.minor).length / days.length > 0.85);
+  assert.equal(new Set(seen['22-13'].s).size, 4); const all = tally([...Object.values(seen).map(q => q.s).join('')]); assert.ok(all.E > all.D && all.A > all.G);
+  // without a vibrato section the finish is for vibrato; with one, the other four take turns
+  assert.ok(days.every((d, i) => i % 2 ? d.fin !== 'settle' : d.fin === 'settle')); assert.equal(new Set(days.map(d => d.fin)).size, 5);
+});
+test('turning shifts on and off, focus, ones from pieces, and a day when you choose your own', () => {
+  let R = fresh({ lv: { '11-12': 1, '22-13': 3, '14-13': 1 }, mine: [{ key: 'm-24-14-A-G', id: '24-14-A', tonic: 'G', minor: false, lv: 1 }, { key: 'm-off', id: '12-13-A', tonic: 'G', minor: false, lv: 0 }] });
+  assert.equal(SH.loop(SH.entries(R, 'same')).length, 4); assert.equal(SH.loop(SH.entries(R, 'diff')).length, 2);
+  let [days] = run30(R, 8); assert.deepEqual(tally(days.map(d => d.a.key)), { '22-13': 6, '11-12': 2 }); assert.deepEqual(tally(days.map(d => d.b.key)), { '14-13': 4, 'm-24-14-A-G': 4 });
+  const own = days.find(d => d.b.own).b; assert.ok(own.id === '24-14-A' && own.tonic === 'G' && !own.minor);
+  // one swapped out for the day keeps its turn
+  R = fresh(); const p = SH.plan(R, false), was = p.b.key; p.b = { key: 'm-x', id: '13-13-A', tonic: 'D', minor: false, own: true }; const N = SH.advance(R, p); assert.equal(SH.plan(N, false).b.key, was); assert.notEqual(SH.plan(N, false).a.key, p.a.key);
+  // turned on part-way through a loop, it joins this time round; turned off, it's gone at once
+  let [, M] = run30(fresh(), 5); M = { ...M, lv: { ...M.lv, '13-14': 1 } }; delete M.lv['34-34']; const rest = run30(M, 12)[0].map(d => d.b.key); assert.ok(rest.includes('13-14') && !rest.includes('34-34'));
+  // one sort all off: both come from the other
+  const S1 = SH.plan(fresh({ lv: { '11-12': 1, '22-13': 1 } }), false); assert.ok(SH.groupOf(S1.a.key) === 'same' && SH.groupOf(S1.b.key) === 'same' && S1.a.key !== S1.b.key); const S2 = SH.plan(fresh({ lv: { '14-13': 1 } }), false); assert.ok(S2.a.key === '14-13' && S2.b.key === '14-13');
+  assert.equal(SH.lately({ x: [{ up: [10, -20], dn: [5, -5] }] }, 'x'), 10); assert.equal(SH.lately({ x: [{ up: [10], dn: [] }] }, 'x'), null);
+});
+test('picking a shift off the string', () => {
+  const keys = KEYS.map(([k, m]) => [k, m]);
+  for (const str of 'GDAE') for (let n = 1; n <= 14; n++) { const L = SH.spellings(str, n); assert.ok(L.length >= 1 && L.every(x => SH.pickNote(str, x.j, x.acc).midi === SH.openMidi(str) + n), str + n); }
+  // C sharp with the 2nd finger to A with the 4th, on the A string: 1st position to 4th
+  assert.equal(SH.pickId('A', { j: 2, acc: 1 }, 2, { j: 7, acc: 0 }, 4), '24-14-A'); assert.equal(SH.pickId('A', { j: 2, acc: 1 }, 2, { j: 7, acc: 0 }, 1), null); assert.equal(SH.pickId('A', { j: 4, acc: 0 }, 1, { j: 3, acc: 0 }, 2), null); assert.equal(SH.pickId('A', { j: 2, acc: 0 }, 2, { j: 3, acc: 0 }, 3), null);
+  // whatever can be picked is written in a key that has exactly those notes
+  let tried = 0; for (const str of 'GDAE') for (let j1 = 1; j1 <= 7; j1++) for (const a1 of [0, 1, -1]) for (let j2 = j1 + 1; j2 <= 8; j2++) for (const a2 of [0, 1, -1]) for (let f1 = 1; f1 <= 4; f1++) for (let f2 = 1; f2 <= 4; f2++) {
+    const id = SH.pickId(str, { j: j1, acc: a1 }, f1, { j: j2, acc: a2 }, f2); if (!id) continue; for (const [k, m] of SH.keysWith(id, { acc: a1 }, { acc: a2 }, keys)) { const s = SH.make(id, k, m); tried++; assert.ok(s.n1.midi === SH.pickNote(str, j1, a1).midi && s.n2.midi === SH.pickNote(str, j2, a2).midi && s.n2.midi > s.n1.midi && !/undefined|NaN/.test(SH.music(s).abc), id + k); }
+  }
+  assert.ok(tried > 5000);
 });
 test('every shift in every key is heard: landings, both ways, slow or quick, with or without vibrato', () => {
   let n = 0;
-  for (const id of new Set(SH.TURNS)) for (const [k, m] of KEYS) for (const o of [{ slide: 0.25 }, { slide: 0.9, vib: 0.2 }]) {
+  for (const id of IDS.map((k, i) => k + '-' + 'GDAE'[i % 4])) for (const [k, m] of KEYS) for (const o of [{ slide: 0.25 }, { slide: 0.9, vib: 0.2 }]) {
     const s = SH.make(id, k, m), L = SH.shifts(shiftPlay(trip(s, { up: -18, dn: 9, ...o }), { vib: o.vib || 0 }), s), w = `${id} ${k}${m ? 'm' : ''} ${o.slide}`, up = L.filter(x => x.dir === 'up'), dn = L.filter(x => x.dir === 'dn');
     assert.ok(up.length === 3 && dn.length === 3 && L.every(x => !x.travel), `${w}: ${up.length} up, ${dn.length} down`);
     up.forEach(x => near(x.err, -18, 6, w + ' up')); dn.forEach(x => near(x.err, 9, 6, w + ' down')); assert.ok(L.every(x => !x.dip), w + ' false dip'); n++;

@@ -91,6 +91,18 @@
 .sh-slide{stroke:currentColor;stroke-width:1.6;stroke-linecap:round;opacity:.65}
 .sh-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin:8px 0 14px}.sh-list button{min-height:42px;padding:4px 10px;font-size:14px}
 @media (max-width:640px){.sh-l,.sh-r{flex:1 0 100%}.sh-l h2{font-size:16px}.sh-l p,.sh-r p{font-size:14.5px}.sh-r b{font-size:15.5px}.stand #m-shift .check{margin-right:44px}}
+/* picking a shift off the string */
+.pk-svg{width:100%;display:block;margin-top:4px;font-size:15px;touch-action:manipulation}.pk-b{fill:#23332c}.pk-s{stroke:#e9e3d0;stroke-width:3}.pk{cursor:pointer}.pk circle{fill:#dfe8de}.pk text{fill:#143c2e;font-weight:600;font-size:14px}
+.pk.on circle{fill:#f2c14e}.pk.on text{font-size:17px;font-weight:700}.pk:focus-visible{outline:none}.pk:focus-visible circle{stroke:#3d9df3;stroke-width:4}.pk-a{fill:none;stroke:currentColor;stroke-width:2.5;stroke-dasharray:1 7;stroke-linecap:round}.pk-l{fill:currentColor;font-size:14px}
+.pk-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}.pk-two button:disabled{opacity:.35}#pk-key{max-width:150px;display:block;margin-top:3px}
+/* my shifts */
+.sg-page{max-width:1180px;width:100%;margin:-6px auto 0;display:grid;gap:7px}
+.sg-grid{display:grid;grid-template-columns:62px repeat(10,minmax(0,1fr));gap:4px 5px;align-items:center}.sg-p{text-align:center;font-size:13.5px;font-weight:600}.sg-f{font-size:15px;white-space:nowrap}.sg-h{grid-column:1/-1;margin-top:4px}
+.sg{min-height:34px;padding:0 4px;border-radius:12px;background:var(--surf);color:var(--ink);font-weight:600;font-size:15px;line-height:1.1}.sg small{font-weight:400;font-size:12px;margin-left:5px}
+.sg.f1{background:color-mix(in srgb,var(--acc-bg) 26%,var(--surf));box-shadow:inset 0 0 0 2px var(--acc-bg)}.sg.f3{background:var(--acc-bg);color:var(--acc-ink,#fff)}
+.sg-m{display:inline-flex;align-items:center}.sg-m .sg{padding:0 12px}
+@media (min-height:900px) and (min-width:641px){.sg-grid .sg{min-height:52px}}
+@media (max-width:640px){.sg-grid{grid-template-columns:44px repeat(10,minmax(0,1fr));gap:3px}.sg-p{font-size:10px;letter-spacing:-.3px}.sg-f{font-size:12.5px}.sg{min-height:33px;border-radius:9px;font-size:13px;padding:0}.sg-page{gap:4px;font-size:14px}.sg-page .grow{flex:1 0 100%}.sg-page>.row{gap:4px 8px}.sg-page>.row>button{min-height:36px}.sg-h{margin-top:1px}.pk-two .seg-ctl{flex-wrap:nowrap}.pk-two .seg-ctl button{padding:0;width:34px;min-width:0}.sg small{display:block;margin:0;font-size:9.5px}.sg-m .sg{padding:0 9px}}
 /* a tool's or a scale's options: a card over the page */
 .stand .adv{position:fixed;right:max(16px,2.4vw);bottom:70px;z-index:12;width:min(600px,calc(100vw - 32px));max-height:calc(100dvh - 150px);overflow:auto;margin:0!important;padding:18px 20px;border:1px solid var(--line);border-radius:26px;background:var(--surf);box-shadow:var(--shadow)}
 .stand .adv::before{content:"";position:fixed;inset:0;z-index:-1}
