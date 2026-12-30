@@ -198,7 +198,31 @@
       o.connect(og); og.connect(out); o.start(t); o.stop(t + d + 0.005);
     }
   }
+  // an ordinary beat (kind 1) or a subdivision (0): an unpitched tick (band-passed noise) so the pitch detector can't
+  // mistake it for a note
+  function tick(c, dest, t, kind, noise) {
+    if (kind === 2) { clack(c, dest, t, noise); return; }
+    const src = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
+    src.buffer = noise;
+    bp.type = 'bandpass'; bp.frequency.value = kind === 1 ? 3000 : 2400; bp.Q.value = 1.4;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(kind === 0 ? 0.35 : 0.9, t + 0.001);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (kind === 0 ? 0.018 : 0.03));
+    src.connect(bp); bp.connect(g); g.connect(dest); src.start(t); src.stop(t + 0.05);
+  }
+  function noiseFor(c) { const n = Math.round(c.sampleRate * 0.05), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; return b; }
+  /* The metronome has its own way out, past the leveller the drone and the notes share, so it can go as loud as the device
+     allows. The gain comes first and a soft limit after it: turned up, a click doesn't only get taller (it can't, past
+     full scale) but fuller, which is what makes it carry over a loud violin. */
+  function metroOut(c) {
+    const pre = c.createGain(), lim = c.createWaveShaper(), n = 4097, curve = new Float32Array(n);
+    // the curve covers inputs of ±1, so what goes in is scaled down by 32 and the curve works on the full size
+    for (let i = 0; i < n; i++) curve[i] = 0.98 * Math.tanh((i / (n - 1) * 2 - 1) * 32);
+    lim.curve = curve; pre.connect(lim); lim.connect(c.destination); return pre;
+  }
+  // v: 0 to 1, in even steps of loudness from barely there to all there is
+  const metroGain = v => (v <= 0 ? 0 : Math.pow(10, (-24 + 50 * v) / 20) / 32);
   const Metro = {
+    vol: 0.5, _outG: null, _noise: null,
     on: false, bpm: 80, beats: 4, sub: 1, accent: true, ramp: null, onTick: null, beatLog: [], clickLog: [], muted: false,
     _next: 0, _beat: 0, _subi: 0, _bar: 0, _timer: null,
     start(cfg) {
@@ -210,24 +234,14 @@
       this._timer = setInterval(() => this._schedule(), 25);
     },
     stop() { this.on = false; clearInterval(this._timer); },
-    // an unpitched tick (band-passed noise) so the pitch detector can't mistake it for a note
+    setVol(v) { this.vol = v; this.muted = v <= 0; if (this._outG) this._outG.gain.setTargetAtTime(metroGain(v), ctx.currentTime, 0.01); },
+    _out() { if (!this._outG) { this._outG = metroOut(ctx); this._outG.gain.value = metroGain(this.vol); this._noise = noiseFor(ctx); } return this._outG; },
     _click(t, kind) {
-      const c = ctx;
-      if (!this._noise) {
-        const n = Math.round(c.sampleRate * 0.05), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
-        for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
-        this._noise = b;
-      }
-      if (kind === 2) { clack(c, master, t, this._noise); this.clickLog.push({ t, seen: false }); if (this.clickLog.length > 48) this.clickLog.shift(); return; }
-      const src = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
-      src.buffer = this._noise;
-      bp.type = 'bandpass'; bp.frequency.value = kind === 2 ? 4200 : kind === 1 ? 3000 : 2400; bp.Q.value = 1.4;
-      const peak = kind === 0 ? 0.35 : kind === 2 ? 1.2 : 0.9;
-      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.001);
-      g.gain.exponentialRampToValueAtTime(0.001, t + (kind === 0 ? 0.018 : 0.03));
-      src.connect(bp); bp.connect(g); g.connect(master); src.start(t); src.stop(t + 0.05);
+      tick(ctx, this._out(), t, kind, this._noise);
       this.clickLog.push({ t, seen: false }); if (this.clickLog.length > 48) this.clickLog.shift();
     },
+    // one beat on its own, to hear how loud it is
+    sample() { const c = getCtx(); if (this.vol > 0) this._click(c.currentTime + 0.03, 1); },
     _schedule() {
       const c = ctx;
       while (this._next < c.currentTime + 0.12) {
@@ -445,5 +459,5 @@
     }
   };
 
-  root.Audio2 = { loadBank, getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, stopNotes, yin, clack, get aRef() { return aRef; } };
+  root.Audio2 = { loadBank, getCtx, setARef, freqOf, Drone, Metro, Mic, playNote, stopNotes, yin, clack, metro: { tick, noiseFor, metroOut, metroGain }, get aRef() { return aRef; } };
 })(window);

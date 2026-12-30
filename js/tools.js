@@ -8,6 +8,7 @@ function mountMetro(el, o) {
   const setB = v => { v = clamp(Math.round(v), 30, 300); if (o.daily) state.day.tempo[o.key] = v; else state.tempo[o.key] = v; if (A.Metro.on && metroOwner === o.key) A.Metro.bpm = v; save(); };
   let adv = !!o.adv;
   const showB = () => { const b = $('#mb', el); if (b) b.firstChild.textContent = getB(); const r = $('#mt-range', el); if (r) r.value = getB(); };
+  const volWord = () => (m.vol <= 0 ? 'off, flash only' : Math.round(m.vol * 100) + '%');
   const draw = () => {
     const running = A.Metro.on && metroOwner === o.key;
     el.innerHTML = `<button class="icon ghost more" aria-label="More metronome options">${I.more}</button>
@@ -16,11 +17,10 @@ function mountMetro(el, o) {
         <div class="bpm" id="mb">${getB()}<small>bpm</small></div></div>
         <div class="nudge">${[-5, -1, 1, 5].map(v => `<button data-d="${v}">${v > 0 ? '+' : '−'}${Math.abs(v)}</button>`).join('')}</div>
         ${adv ? `<div class="adv">
+          <div><div class="lbl">Volume <span id="mt-volv">${volWord()}</span></div><input type="range" min="0" max="100" step="1" value="${Math.round(m.vol * 100)}" id="mt-vol" aria-label="Metronome volume" aria-valuetext="${volWord()}"></div>
           <div class="row"><div><div class="lbl">Beats per bar</div><div class="seg-ctl" data-k="beats">${[1, 2, 3, 4, 6].map(v => `<button data-v="${v}" ${sel(m.beats === v)}>${v}</button>`).join('')}</div></div>
           <div><div class="lbl">Subdivision</div><div class="seg-ctl" data-k="sub">${[[1, '♩'], [2, '♫'], [3, '3'], [4, '4']].map(([v, l]) => `<button data-v="${v}" ${sel(m.sub === v)}>${l}</button>`).join('')}</div></div>
-          <div><div class="lbl">Accent first beat</div><div class="seg-ctl" data-k="accent"><button data-v="1" ${sel(m.accent)}>On</button><button data-v="0" ${sel(!(m.accent))}>Off</button></div></div>
-          <div><div class="lbl">Click</div><div class="seg-ctl" data-k="sound"><button data-v="1" ${sel(m.sound)}>Sound</button><button data-v="0" ${sel(!(m.sound))}>Flash only</button></div></div></div>
-          <div class="muted small">Ticks that reach the mic are left out of the trace. Earbuds or “Flash only” keep it cleanest.</div>
+          <div><div class="lbl">Accent first beat</div><div class="seg-ctl" data-k="accent"><button data-v="1" ${sel(m.accent)}>On</button><button data-v="0" ${sel(!(m.accent))}>Off</button></div></div></div>
           <div><div class="lbl">Speed up</div><div class="row"><div class="seg-ctl" data-k="ramp"><button data-v="0" ${sel(!(m.ramp.on))}>Off</button><button data-v="1" ${sel(m.ramp.on)}>On</button></div>
             ${m.ramp.on ? `<span class="small muted">+</span><input type="number" id="rp-step" value="${m.ramp.step}" min="1" max="20" style="width:64px"><span class="small muted">bpm every</span><input type="number" id="rp-every" value="${m.ramp.every}" min="1" max="32" style="width:64px"><span class="small muted">bars, up to</span><input type="number" id="rp-to" value="${m.ramp.to}" min="30" max="300" style="width:76px">` : ''}</div></div>
           <div class="row"><button id="mt-tap">Tap tempo</button><input type="range" min="30" max="300" value="${getB()}" id="mt-range" class="grow" aria-label="Tempo"></div>
@@ -29,18 +29,23 @@ function mountMetro(el, o) {
     $('.more', el).onclick = () => { adv = !adv; draw(); };
     $('.play', el).onclick = () => {
       if (A.Metro.on && metroOwner === o.key) A.Metro.stop();
-      else { A.Metro.stop(); metroOwner = o.key; A.Metro.start({ bpm: getB(), beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp, muted: !m.sound }); autoResume(); }
+      else { A.Metro.stop(); metroOwner = o.key; A.Metro.start({ bpm: getB(), beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp, muted: m.vol <= 0 }); autoResume(); }
       draw();
     };
     $$('[data-d]', el).forEach(b => b.onclick = () => { setB(getB() + +b.dataset.d); showB(); });
     $$('.seg-ctl', el).forEach(g => g.onclick = e => {
       const b = e.target.closest('button'); if (!b) return; const k = g.dataset.k, v = +b.dataset.v;
-      if (k === 'ramp') m.ramp.on = !!v; else if (k === 'accent' || k === 'sound') m[k] = !!v; else m[k] = v;
-      Object.assign(A.Metro, { beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp, muted: !m.sound }); save(); draw();
+      if (k === 'ramp') m.ramp.on = !!v; else if (k === 'accent') m[k] = !!v; else m[k] = v;
+      Object.assign(A.Metro, { beats: m.beats, sub: m.sub, accent: m.accent, ramp: m.ramp, muted: m.vol <= 0 }); save(); draw();
     });
     const rp = () => { m.ramp.step = clamp(+$('#rp-step', el).value || 2, 1, 20); m.ramp.every = clamp(+$('#rp-every', el).value || 4, 1, 32); m.ramp.to = clamp(+$('#rp-to', el).value || 160, 30, 300); save(); };
     ['#rp-step', '#rp-every', '#rp-to'].forEach(q => { const i = $(q, el); if (i) i.onchange = rp; });
     const r = $('#mt-range', el); if (r) r.oninput = () => { setB(+r.value); showB(); };
+    // the volume follows the slider as it moves; if the metronome isn't going, letting go plays one beat to judge it by
+    const vl = $('#mt-vol', el); if (vl) {
+      vl.oninput = () => { m.vol = +vl.value / 100; A.Metro.setVol(m.vol); $('#mt-volv', el).textContent = volWord(); vl.setAttribute('aria-valuetext', volWord()); save(); };
+      vl.onchange = () => { if (!A.Metro.on) A.Metro.sample(); };
+    }
     let taps = [];
     const tp = $('#mt-tap', el); if (tp) tp.onclick = () => { const t = performance.now(); taps = taps.filter(x => t - x < 2500); taps.push(t); if (taps.length > 1) { setB(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1))); showB(); } };
   };

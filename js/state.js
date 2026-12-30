@@ -26,7 +26,9 @@ function migrate(o) {
   return s;
 }
 state.settings = Object.assign({ aRef: 440, dayStart: 4, keyOfWeek: 'D', timbre: 'cello', droneVol: 0.6, droneMode: 'root5', droneHigh: false, traceTuning: 'just', aec: false, theme: 'dark', autoFull: true }, state.settings);
-state.metro = Object.assign({ beats: 4, sub: 1, accent: true, sound: true }, state.metro || {});
+state.metro = Object.assign({ beats: 4, sub: 1, accent: true }, state.metro || {});
+if (state.metro.vol == null) state.metro.vol = state.metro.sound === false ? 0 : 0.7;   // (0.45 is as loud as it was before there was a slider)
+delete state.metro.sound; A.Metro.setVol(state.metro.vol);
 state.play = Object.assign({ tempo: {}, target: {}, guide: false, last: null }, state.play || {});
 state.metro.ramp = Object.assign({ on: false, to: 160, step: 2, every: 4 }, state.metro.ramp);
 /* Sessions: named routines, each a list of steps, some picked automatically on certain weekdays ('days', by

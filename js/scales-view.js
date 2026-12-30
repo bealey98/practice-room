@@ -356,7 +356,7 @@ function mountScalesStep(el, ctx, st) {
     const c = A.getCtx(), beat = 60 / bpm, npb = npbOf(it), u = beat / npb, idx = []; for (let i = a; i <= b; i++) idx.push(i);
     const m = state.metro, count = m.beats >= 2 ? m.beats : 4;
     A.Metro.stop(); metroOwner = st.id; state.tempo[st.id] = bpm;
-    A.Metro.start({ bpm, beats: count, sub: 1, accent: m.accent, ramp: { on: false }, muted: !m.sound });
+    A.Metro.start({ bpm, beats: count, sub: 1, accent: m.accent, ramp: { on: false }, muted: m.vol <= 0 });
     const pm = $('#p-metro'); if (pm && pm._redraw) pm._redraw();
     const grid0 = A.Metro._next, t0 = grid0 + count * beat;
     const repStart = [t0];

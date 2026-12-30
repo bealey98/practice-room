@@ -310,4 +310,15 @@ await test('long bows: the picture stays the same size, whatever the bows were a
     }); ok(new Set(h[0]).size === 1 && h[1] === 60 && h[2] === 60, 'steady', [viewport.width, h]); await p.context().close();
   }
 });
+await test('metronome volume: a slider from off to as loud as it goes', async () => {
+  const old = JSON.parse(V32); old.metro = { ...old.metro, sound: false }; let p = await open({ seed: JSON.stringify(old) }); ok(await p.evaluate(() => __app.state.metro.vol === 0 && !('sound' in __app.state.metro) && Audio2.Metro.muted), 'flash only stays silent'); await p.context().close();
+  p = await open(); ok(await p.evaluate(() => __app.state.metro.vol) === 0.7, 'starts louder than it was'); await p.evaluate(() => __app.go('metro')); ok(!await p.$('#mt-vol'), 'in the options'); await p.click('.more');
+  const set = v => p.evaluate(v => { const r = document.querySelector('#mt-vol'); r.value = v; r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true })); return [Audio2.Metro.vol, Audio2.Metro.muted, Audio2.Metro.clickLog.length, document.querySelector('#mt-volv').textContent]; }, v);
+  ok(JSON.stringify(await set(100)) === '[1,false,1,"100%"]', 'full, and one beat to hear it'); ok(JSON.stringify(await set(0)) === '[0,true,1,"off, flash only"]', 'off');
+  await p.click('.play'); await p.waitForTimeout(400); ok(await p.evaluate(() => Audio2.Metro.on && Audio2.Metro.beatLog.length > 0 && Audio2.Metro.clickLog.length === 0), 'silent but flashing'); const n = await set(40); ok(n[1] === false, 'sounds again while it runs'); await p.waitForTimeout(900); ok(await p.evaluate(() => Audio2.Metro.clickLog.length) > 0 && await p.isVisible('#mt-vol'), 'clicks');
+  await p.waitForTimeout(400); const saved = await p.evaluate(() => JSON.stringify(__app.state)); await p.context().close(); p = await open({ seed: saved }); ok(await p.evaluate(() => Audio2.Metro.vol) === 0.4, 'kept');
+  // how it sounds: louder all the way up, much louder at the top than it was, and over well before the mic listens again
+  const L = await p.evaluate(async () => { const M = Audio2.metro, out = []; for (const v of [0, 0.2, 0.45, 0.7, 1]) { const c = new OfflineAudioContext(1, 19200, 48000), g = M.metroOut(c); g.gain.value = M.metroGain(v); M.tick(c, g, 0.1, 1, M.noiseFor(c)); const x = (await c.startRendering()).getChannelData(0); let e = 0, pk = 0, last = 0; x.forEach((q, i) => { e += q * q; pk = Math.max(pk, Math.abs(q)); if (Math.abs(q) > 0.05) last = i; }); out.push([10 * Math.log10(e / 48000 + 1e-12), pk, last / 48000 - 0.1]); } return out; });
+  ok(L[0][1] === 0 && L[1][0] < L[2][0] && L[2][0] + 7 < L[3][0] && L[3][0] + 5 < L[4][0] && L[4][1] <= 0.99 && L[4][1] > 0.9 && L[4][2] < 0.055, 'loudness', L); await p.context().close();
+});
 await browser.close(); server.close(); fs.rmSync(site, { recursive: true, force: true }); console.log(failed ? failed + ' failed' : 'all passed'); process.exit(failed ? 1 : 0);
