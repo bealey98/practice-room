@@ -8,7 +8,11 @@ let rec = null;
 let paGuide = null;
 let voiced = { since: 0, last: 0 };
 let bleed = null, bleedOn = false, bleedT = 0, bleedFirst = [], bleedCap = Infinity;
+// readings taken while a click was sounding (see hid in audio.js), for finger work
+const liveHidden = [];
+const withHidden = fr => { if (!fr.length) return fr; const a = fr[0].t, b = fr[fr.length - 1].t, h = liveHidden.filter(d => d.t > a && d.t < b); return h.length ? [...fr, ...h].sort((x, y) => x.t - y.t) : fr; };
 A.Mic.on(ev => {
+  if (ev.gated) { liveHidden.push({ t: ev.t, midi: ev.hid, rms: ev.rms, hid: true }); while (liveHidden.length && ev.t - liveHidden[0].t > 300) liveHidden.shift(); }
   if (ev.gated) return;   // a metronome tick was reaching the mic: leave a short gap rather than a wrong reading
   const prev = A.Mic._prev; A.Mic._prev = ev.midi;
   let m = ev.midi;

@@ -73,17 +73,14 @@ function mountFingers(el, st) {
   if (sets.some(x => x.drill === drill)) { const mine = sets.filter(x => x.drill === drill), R = mine[mine.length - 1]; show(R, R.v || FW.verdict(R, mine.slice(0, -1), R.opts, state.fw.base), mine.length); } else idle();
   drawSets();
   // sets: start after 0.3 s of playing, end after 2 s of quiet
-  const S = { on: false, buf: [], lastT: 0, lastV: 0, firstV: 0, beats: [] };
+  const S = { on: false, buf: [], lastT: 0, lastV: 0, firstV: 0 };
   const voicedF = d => d.midi != null && d.rms > A.Mic.thresh * 1.6;
   const finish = () => {
-    const frames = S.buf.filter(x => x.t <= S.lastV + 0.15); S.on = false; S.buf = []; S.firstV = 0;
-    for (const b of A.Metro.beatLog) if (!S.beats.includes(b.t)) S.beats.push(b.t);
+    const frames = withHidden(S.buf.filter(x => x.t <= S.lastV + 0.15)); S.on = false; S.buf = []; S.firstV = 0;
     const n = sets.filter(x => x.drill === drill).length + 1;
     if (frames.length < 2 || frames[frames.length - 1].t - frames[0].t < 3) { res.innerHTML = `<p class="muted small" style="margin:0">That was too short to score. Sets of ten seconds or more give a useful reading.</p>`; return; }
     const metro = A.Metro.on && metroOwner === key, bpm = metro ? A.Metro.bpm : bpmNow();
-    // beats as the mic would hear them (the metronome's own times plus the mic's delay), to tell long–short from short–long
-    const lagS = A.Mic.lag ? A.Mic.lag() : 0, beats = metro ? S.beats.map(t => t + lagS) : null;
-    const R = FW.scoreSet(frames, drill, o, bpm, beats);
+    const R = FW.scoreSet(frames, drill, o, bpm);
     if (!R) { res.innerHTML = `<p class="muted small" style="margin:0">Not enough of the pattern heard to score that set. Check the string and fingers above match what you’re playing.</p>`; return; }
     R.metro = metro;
     state.fw.base = state.fw.base || {};
@@ -115,10 +112,9 @@ function mountFingers(el, st) {
       if (v) {
         if (!S.firstV || d.t - S.lastV > 0.3) S.firstV = d.t;
         S.lastV = d.t;
-        if (d.t - S.firstV >= 0.3) { S.on = true; S.beats = []; S.buf = live.filter(x => x.t >= S.firstV - 0.1 && x.t <= d.t); res.innerHTML = `<p class="muted small" style="margin:0">Set ${sets.filter(x => x.drill === drill).length + 1} · listening…</p>`; }
+        if (d.t - S.firstV >= 0.3) { S.on = true; S.buf = live.filter(x => x.t >= S.firstV - 0.1 && x.t <= d.t); res.innerHTML = `<p class="muted small" style="margin:0">Set ${sets.filter(x => x.drill === drill).length + 1} · listening…</p>`; }
       }
     }
-    if (S.on) for (const b of A.Metro.beatLog) if (b.t >= S.firstV - 2 && !S.beats.includes(b.t)) S.beats.push(b.t);
     if (S.on && (A.getCtx().currentTime - S.lastV > 2 || S.buf.length > 60 * 240)) finish();
   }, 100);
   cleanup.push(() => clearInterval(loop));

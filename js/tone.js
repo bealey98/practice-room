@@ -72,19 +72,19 @@ function mountTone(el, st) {
     const figure = L
       ? `${[5, 10].map(sec => `<line x1="${X(sec / LB_SEC)}" x2="${X(sec / LB_SEC)}" y1="8" y2="${H - 16}" stroke="var(--line)" stroke-dasharray="3 4"/><text x="${X(sec / LB_SEC)}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="middle">${sec} s</text>`).join('')}<text x="${W - 20}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="end">15 s</text>`
       : `<path d="M${curve(-1)} L${curve(1)} Z" fill="var(--acc)" opacity="${live ? .35 : .85}"/><text x="20" y="${H - 3}" fill="var(--mute)" font-size="9">frog</text><text x="${W - 20}" y="${H - 3}" fill="var(--mute)" font-size="9" text-anchor="end">tip</text>`;
-    const lb = dy.longBows;
+    const lb = dy.longBows, old = $('svg[role=img]', el), pic = fitting() && old ? old.style.maxHeight : '';
     el.innerHTML = `<div class="row" style="margin-bottom:4px"><div class="seg-ctl" id="tn-mode"><button data-v="long" ${sel(L)}>Long bows</button><button data-v="shapes" ${sel(!(L))}>Shapes</button></div>
         <span class="grow"></span><button class="sw ${live ? 'on' : ''}" aria-pressed="${!!(live)}" id="tn-live"><span class="k"></span>Live</button>
         ${L ? '' : '<button class="icon" id="tn-prev" aria-label="Previous shape">‹</button><button class="icon" id="tn-next" aria-label="Next shape">›</button>'}</div>
       ${L ? `<div class="row" style="flex-wrap:wrap"><div class="grow" style="flex-basis:260px"><h2>Long bows</h2><div class="muted small">15-second bows with the fullest, steadiest sound you can keep. About a minute on each string${live ? ': the string is picked up from what you play' : ''}.</div></div>
-          <div class="seg-ctl" id="tn-str">${STR.map((n, i) => `<button data-i="${i}" ${sel(i === lb.i)}>${lb[n] >= LB_PER ? '✓ ' : ''}${n} <small class="muted">${fmtS(Math.min(lb[n], LB_PER))}</small></button>`).join('')}</div></div>`
+          <div class="seg-ctl" id="tn-str">${STR.map((n, i) => `<button data-i="${i}" ${sel(i === lb.i)}><span class="tn-ok">${lb[n] >= LB_PER ? '✓' : ''}</span>${n} <small class="muted">${fmtS(Math.min(lb[n], LB_PER))}</small></button>`).join('')}</div></div>`
         : `<div class="row"><div class="grow"><div class="muted small">${day === weekday() ? 'Today’s shape' : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day] + '’s shape'}</div><h2>${t.name}</h2></div></div>`}
       <div style="position:relative${calib ? ';min-height:170px' : ''}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${L ? 'Long bow' : 'Dynamic shape ' + esc(t.shape)}"><line x1="20" x2="${W - 20}" y1="${mid}" y2="${mid}" stroke="var(--line)" stroke-width="2"/>
         ${figure}<g id="tn-g"></g></svg>
         ${calib ? `<div class="calib" id="tn-cal"><div class="t" aria-live="polite"></div><div class="n"></div>
           <div class="m" aria-hidden="true"><div class="bar"><i class="lv"></i><i class="mk" hidden></i></div><span class="db"></span></div><div class="hold" aria-hidden="true"><i class="pr"></i></div></div>` : ''}</div>
       ${live ? `<div class="row" style="margin-top:6px">${L ? '' : `<span class="muted small">One bow =</span><div class="seg-ctl" id="tn-beats">${[4, 6, 8, 12].map(v => `<button data-v="${v}" ${sel(s.toneBeats === v)}>${v}</button>`).join('')}</div><span class="muted small">beats at ${bpm()} bpm (${bowDur().toFixed(1)} s)</span>`}
-        <span class="grow"></span><span id="tn-score" style="font-weight:600"></span><button class="ghost" id="tn-cal-b">${calib ? 'Cancel' : s.toneRange ? 'Clear range' : 'Set range'}</button></div>
+        <span class="grow"></span><span id="tn-score" class="tn-last"></span><button class="ghost" id="tn-cal-b">${calib ? 'Cancel' : s.toneRange ? 'Clear range' : 'Set range'}</button></div>
         <div id="tn-mic"></div>
         <div class="muted small help">${s.toneRange ? 'Scale fixed from your softest and loudest notes.' : s.toneAuto != null ? 'The scale is set by your loudest recent playing and stays put during each bow. For a completely fixed scale, tap Set range.' : 'The first bow sets the scale; after that it stays put during each bow. For a fixed scale, tap Set range.'} ${L ? 'Each bow is measured from when the sound starts until it stops.' : 'Leave a short break between bows so the end of one isn’t counted in the next. With the metronome on, each bow starts on the beat and is followed by one beat’s rest.'}</div>`
       : L ? '' : `<div style="font-size:20px;font-weight:600;letter-spacing:.02em">${esc(t.shape)}</div><p class="muted" style="margin:6px 0 0">${esc(t.how)} Both down-bow and up-bow, about a minute per string.</p>`}`;
@@ -97,8 +97,10 @@ function mountTone(el, st) {
     if (live) {
       const tb = $('#tn-beats', el); if (tb) tb.onclick = e => { const b = e.target.closest('button'); if (!b) return; s.toneBeats = +b.dataset.v; save(); reset(); draw(); };
       $('#tn-cal-b', el).onclick = () => { if (calib) { calib = null; draw(); return; } if (s.toneRange) { s.toneRange = null; save(); draw(); return; } startCal(); };
-      micGate($('#tn-mic', el), () => {});
+      micGate($('#tn-mic', el), () => { if (fitting()) fitScreen(false); });   // (the picture takes back the button's room)
     }
+    // the picture is new, so it has to be given its height again (it's sized to the page, not by its own rules)
+    if (pic) { $('svg[role=img]', el).style.maxHeight = pic; fitScreen(false); }
   };
   draw();
   window.__tone = () => ({ bow, prev, rest, score, peak, lvl });
@@ -252,7 +254,7 @@ function mountTone(el, st) {
     // keep the per-string times current (about once a second)
     if (long() && performance.now() - lastStrDraw > 1000) {
       lastStrDraw = performance.now();
-      $$('#tn-str button', el).forEach((b, i) => { const n = STR[i], v = dy.longBows[n]; b.classList.toggle('on', i === dy.longBows.i); b.innerHTML = `${v >= LB_PER ? '✓ ' : ''}${n} <small class="muted">${fmtS(Math.min(v, LB_PER))}</small>`; });
+      $$('#tn-str button', el).forEach((b, i) => { const n = STR[i], v = dy.longBows[n]; b.classList.toggle('on', i === dy.longBows.i); b.innerHTML = `<span class="tn-ok">${v >= LB_PER ? '✓' : ''}</span>${n} <small class="muted">${fmtS(Math.min(v, LB_PER))}</small>`; });
     }
     const g = $('#tn-g', el); if (!g || !s.toneLive) return;
     const cal = $('#tn-cal', el);

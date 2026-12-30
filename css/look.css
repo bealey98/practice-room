@@ -91,6 +91,9 @@
 .sh-slide{stroke:currentColor;stroke-width:1.6;stroke-linecap:round;opacity:.65}
 .sh-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin:8px 0 14px}.sh-list button{min-height:42px;padding:4px 10px;font-size:14px}
 @media (max-width:640px){.sh-l,.sh-r{flex:1 0 100%}.sh-l h2{font-size:16px}.sh-l p,.sh-r p{font-size:14.5px}.sh-r b{font-size:15.5px}.stand #m-shift .check{margin-right:44px}}
+/* long bows: these keep their room, so the picture under them never has to change size */
+.tn-ok{display:inline-block;width:1.1em;text-align:left}#tn-str small{font-variant-numeric:tabular-nums}.tn-last{font-weight:600;min-width:15.5em;min-height:1.5em;text-align:right;white-space:nowrap}
+@media (max-width:640px){.tn-last{min-width:0;flex:1 0 100%;order:-1;text-align:left}}
 /* picking a shift off the string */
 .pk-svg{width:100%;display:block;margin-top:4px;font-size:15px;touch-action:manipulation}.pk-b{fill:#23332c}.pk-s{stroke:#e9e3d0;stroke-width:3}.pk{cursor:pointer}.pk circle{fill:#dfe8de}.pk text{fill:#143c2e;font-weight:600;font-size:14px}
 .pk.on circle{fill:#f2c14e}.pk.on text{font-size:17px;font-weight:700}.pk:focus-visible{outline:none}.pk:focus-visible circle{stroke:#3d9df3;stroke-width:4}.pk-a{fill:none;stroke:currentColor;stroke-width:2.5;stroke-dasharray:1 7;stroke-linecap:round}.pk-l{fill:currentColor;font-size:14px}

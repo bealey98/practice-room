@@ -417,7 +417,10 @@
       if (midi != null) this._hist.push({ t: now, m: midi });
       if (this._hist.length >= 6) { const ms = this._hist.map(h => h.m).sort((a, b) => a - b); this._stable = ms[ms.length >> 1]; }
       else if (!this._hist.length) this._stable = null;
-      const ev = { t: now, midi, freq, rms, clarity, gated };
+      // while a click may be reaching the mic the pitch isn't trusted, but it's passed on separately (hid) for anything that
+      // knows which few notes to expect and can tell a real one from the click
+      let hid = null; if (gated && rms > this.thresh) { const r = yin(this.buf, ctx.sampleRate, 170, 3200, 0.15); if (r && r.clarity > 0.8) hid = 69 + 12 * Math.log2(r.freq / aRef); }
+      const ev = { t: now, midi, freq, rms, clarity, gated, hid };
       this.lastPitch = ev;
       this.listeners.forEach(fn => fn(ev));
     },

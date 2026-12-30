@@ -106,7 +106,8 @@
     }
     return out.filter(n => n.i1 - n.i0 >= 1 || fr[n.i1].t - fr[n.i0].t >= 0.25 * e).map(n => {
       const v = []; for (let i = n.i0; i <= n.i1; i++) if (fr[i].midi != null) v.push(fr[i].midi);
-      let pk = 0; for (let i = n.i0; i <= n.i1; i++) pk = Math.max(pk, fr[i].rms);
+      let pk = 0; for (let i = n.i0; i <= n.i1; i++) if (!fr[i].hid) pk = Math.max(pk, fr[i].rms);
+      if (!pk) for (let i = n.i0; i <= n.i1; i++) pk = Math.max(pk, fr[i].rms);
       return { ...n, on: fr[n.i0].t, end: fr[n.i1].t, midi: med(v), pitch: P[n.l], peak: pk };
     });
   }
@@ -132,56 +133,74 @@
       const a = notes[k], b = notes[k + 1], span = b.on - a.on;
       if (span > 2.5 * e * (slots ? Math.max(...slots) : 1) || span <= 0) continue;
       let pk = 0, n = 0, on = 0;
-      for (let i = a.i0; i < b.i0; i++) pk = Math.max(pk, fr[i].rms);
-      for (let i = a.i0; i < b.i0; i++) { n++; if (fr[i].rms >= pk * 0.126) on++; }
+      for (let i = a.i0; i < b.i0; i++) if (!fr[i].hid) pk = Math.max(pk, fr[i].rms);
+      for (let i = a.i0; i < b.i0; i++) { if (fr[i].hid) continue; n++; if (fr[i].rms >= pk * 0.126) on++; }
       if (n >= 2) out.push(on / n);
     }
     return out;
   }
-  // inter-onset ratios: dotted pairs (target 3 or 1/3) or neighbouring even notes (target 1)
-  // beats: metronome beat times on the same clock as the frames (when it was running), which settle which note of each
-  // pair is the first: a pair starts on a beat
-  function rhythm(notes, e, rhy, beats) {
-    const ioi = []; for (let k = 0; k + 1 < notes.length; k++) ioi.push(notes[k + 1].on - notes[k].on);
-    const beat = 4 * e;
-    if (rhy === 'even') {
-      const r = []; for (let k = 0; k + 1 < ioi.length; k++) if (ioi[k] > 0.4 * e && ioi[k] < 2 * e && ioi[k + 1] > 0.4 * e && ioi[k + 1] < 2 * e) r.push(ioi[k] / ioi[k + 1]);
-      return { target: 1, tol: 0.10, ratios: r };
+  /* The rhythm of the Dotted rhythms drill, from the changes of pitch alone: the pattern says which note is which, so it
+     doesn't matter where the metronome is, what tempo it's set to, or whether the bow changes can be heard. The same note
+     twice (2 2, where one group of four meets the next) is heard as one, a whole beat long, so the pairs measured are the
+     ones either side of it: in each group, the second note (off the beat) and the third (on it).
+     Returns { target, tol, ratios, beat, lost }: ratios are on-the-beat over off-the-beat. */
+  function rhythm(fr, seq, rhy) {
+    const P = [...new Set(seq.map(n => n.midi))].sort((a, b) => a - b), out = { target: rhy === 'ls' ? 3 : rhy === 'sl' ? 1 / 3 : 1, tol: rhy === 'even' ? 0.2 : 0.25, ratios: [], beat: null, lost: true };
+    // the pitches played, as runs; a blip shorter than 40 ms isn't a note (so no other cleaning up is needed)
+    // (the first reading after a jump always arrives blank, except during a click, so a note is taken to start on it)
+    let runs = [], cur = null, blank = null;
+    for (const d of fr) {
+      if (d.midi == null) { blank = d.hid ? null : d.t; continue; }
+      const first = blank != null && !d.hid && d.t - blank < 0.05 ? blank : d.t; blank = null; let l = -1, bd = 0.6; P.forEach((p, i) => { const q = Math.abs(d.midi - p); if (q < bd) { bd = q; l = i; } }); if (l < 0) continue;
+      if (cur && cur.l === l && d.t - cur.end < 0.25) { cur.end = d.t; cur.n++; } else runs.push(cur = { l, on: first, end: d.t, n: 1 });
     }
-    const target = rhy === 'ls' ? 3 : 1 / 3;
-    // In each unbroken run, take every other pair of intervals, choosing whichever alternation fits the rhythm better.
-    // Two notes heard as one (the same pitch twice with no audible bow change) still count as two places in the run,
-    // so the alternation carries on past them; a gap or a stray note ends the run. Runs too short to tell which way
-    // round they go are left out.
-    const ratios = []; let run = [], ons = [];
-    const offBeat = t => { if (!beats || !beats.length) return null; let d = Infinity; for (const b of beats) d = Math.min(d, Math.abs(t - b)); return d < 2 * beat ? d : null; };
-    const flush = () => {
-      const cand = [];
-      for (const ph of [0, 1]) {
-        const r = [], off = []; for (let k = ph; k + 1 < run.length; k += 2) { if (run[k] != null && run[k + 1] != null) r.push(run[k] / run[k + 1]); if (ons[k] != null) { const d = offBeat(ons[k]); if (d != null) off.push(d); } }
-        const sc = r.reduce((s, x) => s - Math.abs(Math.log(x / target)), 0) / Math.max(1, r.length);
-        if (r.length >= 2) cand.push({ sc, r, off: off.length >= 2 ? off.reduce((a, b) => a + b, 0) / off.length : null });
-      }
-      // with the beat known, the pair that starts on it; otherwise whichever reading fits the rhythm better
-      const best = cand.length === 2 && cand[0].off != null && cand[1].off != null ? (cand[0].off <= cand[1].off ? cand[0] : cand[1]) : cand.sort((a, b) => b.sc - a.sc)[0];
-      if (best) ratios.push(...best.r); run = []; ons = [];
-    };
-    for (let k = 0; k < ioi.length; k++) {
-      const x = ioi[k] / e;
-      if (x >= 0.5 && x <= 3.9) { run.push(ioi[k]); ons.push(notes[k].on); }
-      else if (x > 3.4 && x <= 4.8) { run.push(null, null); ons.push(notes[k].on, null); }
-      else flush();
+    runs = runs.filter(r => r.end - r.on >= 0.04 && r.n >= 3).reduce((a, r) => { const p = a[a.length - 1]; if (p && p.l === r.l && r.on - p.end < 0.25) p.end = r.end; else a.push({ ...r }); return a; }, []);
+    // a change of note falls halfway between the last clear reading of one and the first of the next; how wide that gap
+    // is says how well it's known. A quarter of a second of nothing is a stop
+    const at = runs.map((r, k) => { const p = runs[k - 1]; return !p ? { t: r.on, w: 9 } : { t: (p.end + r.on) / 2, w: r.on - p.end }; });
+    // the pattern the same way: its runs, with how many written notes each one is
+    const n = seq.length; let from = 0; while (from < n && seq[from].midi === seq[(from + n - 1) % n].midi) from++;
+    const pat = []; for (let q = 0; q < n; q++) { const i = (from + q) % n, x = pat[pat.length - 1], l = P.indexOf(seq[i].midi); if (x && x.l === l) x.idx.push(i); else pat.push({ l, idx: [i] }); }
+    // where in the pattern each run is: the path with the fewest wrong notes and jumps
+    const M = pat.length, K = runs.length; if (K < 8) return out;
+    let sc = pat.map(x => (x.l === runs[0].l ? 0 : -2)); const back = [];
+    for (let k = 1; k < K; k++) {
+      let top = 0; for (let q = 1; q < M; q++) if (sc[q] > sc[top]) top = q;
+      const jump = at[k].w > 0.25 ? 0.5 : 1.5, b = [], nx = pat.map((x, q) => { const p = (q + M - 1) % M, on = sc[p] >= sc[top] - jump; b.push(on ? p : top); return (on ? sc[p] : sc[top] - jump) + (x.l === runs[k].l ? 0 : -2); });
+      back.push(b); sc = nx;
     }
-    flush();
-    const keep = ratios.filter(x => x > 0.08 && x < 12);
-    return { target, tol: 0.15, ratios: keep };
+    const pos = Array(K); pos[K - 1] = sc.indexOf(Math.max(...sc)); for (let k = K - 1; k > 0; k--) pos[k - 1] = back[k - 1][pos[k]];
+    const good = k => k >= 0 && k < K && pat[pos[k]].l === runs[k].l, next = k => good(k) && good(k + 1) && pos[k + 1] === (pos[k] + 1) % M;
+    let steps = 0; for (let k = 0; k + 1 < K; k++) if (next(k)) steps++;
+    if (steps < 0.6 * (K - 1)) return out;
+    out.lost = false;
+    // a run's length, if it was all there: joined to the notes on both sides, with no stop
+    const len = k => (k > 0 && k + 1 < K && next(k - 1) && next(k) && at[k].w <= 0.25 && at[k + 1].w <= 0.25 ? at[k + 1].t - at[k].t : null), count = k => pat[pos[k]].idx.length;
+    const sure = (k, d) => at[k].w < 0.5 * d && at[k + 1].w < 0.5 * d;
+    const beats = []; let seen = 0;
+    for (let k = 1; k + 1 < K; k++) {
+      const d = len(k); if (d == null) continue; if (count(k) === 2) beats.push(d);
+      const d2 = len(k + 1); if (d2 == null) continue;
+      if (rhy === 'even') { const a = d / count(k), b = d2 / count(k + 1); seen++; if (sure(k, a) && sure(k + 1, b)) out.ratios.push(a / b); continue; }
+      if (count(k) !== 1 || count(k + 1) !== 1 || pat[pos[k]].idx[0] % 2 !== 1) continue;
+      beats.push(d + d2); seen++; const s = Math.min(d, d2); if (sure(k, s) && sure(k + 1, s)) out.ratios.push(d2 / d);
+    }
+    if (beats.length >= 3) out.beat = med(beats) * (rhy === 'even' ? 2 : 1);
+    // a pair with a hesitation in it isn't a reading of the rhythm
+    if (out.beat) out.ratios = out.ratios.filter(x => x > 1 / 12 && x < 12);
+    out.blurred = seen >= 3 && out.ratios.length < seen / 2;
+    return out;
   }
   const within = (x, target, tol) => Math.abs(Math.log(x / target)) <= Math.log(1 + tol);
 
   // score one set
-  function scoreSet(frames, drill, o, bpm, beats) {
-    const e = 60 / bpm / 4, { pitches } = notesOf(drill, o);
-    const fr = typeof despike === 'function' ? despike(frames) : frames;
+  function scoreSet(frames, drill, o, bpm) {
+    const { pitches, seq: written } = notesOf(drill, o);
+    // a reading taken during a click counts only if it's squarely one of the drill's notes
+    const heard = frames.map(d => (d.hid && d.midi != null && !pitches.some(p => Math.abs(d.midi - p) < 0.35) ? { ...d, midi: null } : d));
+    const fr = typeof despike === 'function' ? despike(heard) : heard;
+    // the dotted rhythm finds the tempo played for itself
+    const rh = drill === 2 ? rhythm(heard, written, o.rhy) : null, e = rh && rh.beat ? rh.beat / 4 : 60 / bpm / 4;
     const notes = segment(fr, pitches, e);
     if (notes.length < 8) return null;
     const fingerOf = p => { const { seq } = notesOf(drill, o); const n = seq.find(x => x.midi === p); return n ? n.f : '?'; };
@@ -215,8 +234,10 @@
       if (d.length >= 4) R.duty = Math.round(100 * d.reduce((a, b) => a + b, 0) / d.length);
     }
     if (drill === 2) {
-      const r = rhythm(notes, e, o.rhy, beats);
+      const r = rh;
       if (r.ratios.length >= 3) { R.ratio = +med(r.ratios).toFixed(2); R.sync = Math.round(100 * r.ratios.filter(x => within(x, r.target, r.tol)).length / r.ratios.length); R.target = r.target; }
+      else R.why = r.lost ? 'lost' : r.blurred ? 'click' : 'few';
+      if (r.beat && o.rhy !== 'even') R.played = Math.round(60 / r.beat);
     }
     if (drill === 4) {
       const db = notes.map(n => 20 * Math.log10(n.peak + 1e-9)), ok = [], dev = [];
@@ -282,11 +303,11 @@
     if (R.drill === 2) {
       const tgt = R.target, ls = tgt > 1;
       if (R.sync != null) chip(tgt === 1 ? 'Even' : 'Rhythm', `${R.sync}%`, R.sync >= 80, `aim 80% of ${tgt === 1 ? 'notes' : 'pairs'}`);
-      if (R.ratio != null && tgt !== 1) chip('Ratio', R.ratio >= 1 ? `${R.ratio.toFixed(1)} : 1` : `1 : ${(1 / R.ratio).toFixed(1)}`, within(R.ratio, tgt, 0.15), ls ? 'aim 3 : 1' : 'aim 1 : 3');
+      if (R.ratio != null && tgt !== 1) chip('Ratio', R.ratio >= 1 ? `${R.ratio.toFixed(1)} : 1` : `1 : ${(1 / R.ratio).toFixed(1)}`, within(R.ratio, tgt, 0.25), ls ? 'aim 3 : 1' : 'aim 1 : 3');
       if (R.duty != null) chip('Connected', `${R.duty}%`, R.duty >= 80, 'aim 80%');
       chip('In tune', `${R.inTune}%`, R.inTune >= 90, 'aim 90%');
       if (R.ratio != null && tgt !== 1 && (R.ratio - 1) * (tgt - 1) < 0) tip(1, `That came out ${ls ? 'short–long' : 'long–short'}.`, `The ${ls ? 'long' : 'short'} note goes on the click. Say “${ls ? 'one … a' : 'a-one …'}” as you play: ${ls ? 'land on the beat and hold, then the short note just before the next click' : 'the short note on the click, then hold the long one to the next'}.`);
-      else if (R.ratio != null && tgt !== 1 && !within(R.ratio, tgt, 0.15)) {
+      else if (R.ratio != null && tgt !== 1 && !within(R.ratio, tgt, 0.25)) {
         const soft = ls ? R.ratio < tgt : R.ratio > tgt;   // drifting towards even
         tip(1, soft ? `The rhythm is softening towards even (${R.ratio >= 1 ? R.ratio.toFixed(1) + ' : 1' : '1 : ' + (1 / R.ratio).toFixed(1)}).` : `The rhythm is over-dotted (${R.ratio >= 1 ? R.ratio.toFixed(1) + ' : 1' : '1 : ' + (1 / R.ratio).toFixed(1)}).`,
           soft ? `Count four semiquavers in each beat (“1-e-and-a”): the long note lasts through “1-e-and”, the short one is only “a”. ${ls ? 'Make the short note later, not the long note shorter.' : 'Make the short note quicker, right on the click.'}`
@@ -294,6 +315,7 @@
       } else if (tgt === 1 && R.sync != null && R.sync < 80) tip(1, 'Semiquavers are uneven.', 'Turn the metronome’s subdivision on (in its ⋯ menu) so it clicks every semiquaver, and match each note to a click for a set.');
       if (R.duty != null && R.duty < 80) tip(2, `The short notes are clipped (${R.duty}% connected).`, 'Keep the bow moving right into the next note and change direction without stopping. The finger should be down before the bow changes, so the bow never waits.');
       tuneTip(R.inTune < 90 ? 3 : 5);
+      if (R.why) tip(1, 'Couldn’t measure the rhythm in that one.', R.why === 'lost' ? 'It couldn’t follow the pattern: check that the string, position and fingers above match what you’re playing.' : R.why === 'click' ? 'The changes were too blurred to time. Try it a little slower, or with the metronome turned down.' : 'It needs the pattern about twice through without stopping.');
       const good = R.sync >= 80 && (R.duty == null || R.duty >= 80);
       const sameRhy = hist.filter(h => h.drill === 2 && h.opts.rhy === o.rhy && h.sync >= 80 && (h.duty == null || h.duty >= 80)).length + (good ? 1 : 0);
       if (sameRhy >= 2 && o.rhy !== 'even') out.acts.push({ label: o.rhy === 'ls' ? 'Try short–long' : 'Try even semiquavers', set: { rhy: o.rhy === 'ls' ? 'sl' : 'even' } });

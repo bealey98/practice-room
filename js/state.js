@@ -124,6 +124,11 @@ if (!state.pieceNotes) {
 }
 state.fw = Object.assign({ next: 1, maxClean: null, opts: {}, log: [] }, state.fw);
 state.sv = Object.assign({ next: 0 }, state.sv);
+if (!state.fwRhyV) {   // (before version 50 the dotted rhythm was misread, so those readings are dropped)
+  for (const l of (state.fw && state.fw.log) || []) if (l.drill === 2) l.sets.forEach(x => { delete x.sync; delete x.ratio; });
+  if (state.day && state.day.fwSets) state.day.fwSets = state.day.fwSets.filter(x => x.drill !== 2);
+  state.fwRhyV = 1;
+}
 state.shift = Object.assign({ days: 0, fin: 0, guides: true, log: {}, mine: [], round: { same: {}, diff: {} }, mode: {}, str: {} }, state.shift);   // see shift.js
 if (!state.shift.lv) {   // it was a fixed list, with results kept string by string
   state.shift.lv = { ...SH.START }; delete state.shift.next; delete state.shift.cycle; state.shift.fin %= 4;

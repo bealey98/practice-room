@@ -198,3 +198,34 @@ test('shifting feedback says what went wrong', () => {
   // a slide on its own never counts as a note
   assert.equal(SH.notes(shiftPlay([[s.n1.midi, 0.6], ['s', 2], [s.n2.midi, 0.1]]), SH.targets(s)).map(x => x.role).join(), 'n1');
 });
+
+/* ---- finger work: the dotted rhythm ---- */
+const FW = ctx.FW;
+// a set of the drill as the microphone reports it. click: the metronome's tempo; readings near each click come marked
+// (hid), with a pitch if it could still be read (blind: it couldn't)
+function dotted({ rhy = 'ls', ratio = 3, play = 60, click = 0, reps = 4, blind = false, opts = {}, jitter = 0.008, stop = 0, wrong = false, fps = 60 } = {}) {
+  const o = { ...FW.DEF, ...opts, rhy }, seq = FW.notesOf(2, o).seq, beat = 60 / play, on = []; let t = 0;
+  for (let r = 0; r < reps; r++) seq.forEach((n, i) => { if (stop && r * 16 + i === stop) t += 1; on.push([t + rnd() * jitter, n.midi + (wrong && (r * 16 + i) % 19 === 11 ? 2 : 0)]); t += rhy === 'even' ? beat / 4 : beat * (i % 2 === (rhy === 'ls' ? 0 : 1) ? ratio : 1) / (1 + ratio); });
+  const fr = []; let k = 0, was = null;
+  for (let x = 0; x < t; x += 1 / fps) {
+    while (k + 1 < on.length && x - 0.02 >= on[k + 1][0]) k++;   // it takes about 20 ms to notice a change
+    const m = on[k][1] + rnd() * 0.08, c = click ? x - Math.round(x / (60 / click)) * 60 / click : 9, hid = c > -0.035 && c < 0.11;
+    fr.push(hid ? { t: x, midi: blind ? null : m, rms: 0.08, hid } : { t: x, midi: was == null || Math.abs(m - was) > 0.6 ? null : m, rms: 0.05 }); if (!hid) was = m;
+  }
+  return FW.scoreSet(fr, 2, o, click || 60);
+}
+test('the dotted rhythm reads true: with the click on the beat or not, at any tempo, on any string', () => {
+  for (const rhy of ['ls', 'sl']) for (const ratio of [3, 2, 1.3]) for (const o of [{}, { click: 60 }, { play: 85 }, { play: 42 }, { play: 100, click: 100 }, { opts: { str: 'G', pos: 3, pat: '34' }, click: 60 }, { opts: { str: 'E', pat: '12' }, click: 60 }, { reps: 2, click: 60 }, { stop: 27, click: 60 }, { wrong: true, click: 60 }, { fps: 30, click: 60 }]) {
+    const R = dotted({ rhy, ratio, ...o }), want = rhy === 'ls' ? ratio : 1 / ratio, w = JSON.stringify([rhy, ratio, o, R && [R.ratio, R.sync, R.played, R.why]]);
+    assert.ok(Math.abs(Math.log(R.ratio / want)) < 0.12, w); assert.ok(ratio === 3 ? R.sync >= 85 : R.sync <= 10, w); near(R.played / (o.play || 60), 1, 0.03, w);
+  }
+  const e = dotted({ rhy: 'even', click: 60 }); assert.ok(e.sync >= 90 && Math.abs(e.ratio - 1) < 0.08, JSON.stringify(e));
+});
+test('the dotted rhythm says nothing when it can’t tell, and never the wrong way round', () => {
+  // clicks loud enough to hide the notes under them: no reading, or a true one
+  for (const rhy of ['ls', 'sl']) for (const play of [60, 80, 100]) { const R = dotted({ rhy, play, click: play, blind: true }); assert.ok(R.ratio == null || Math.abs(Math.log(R.ratio / (rhy === 'ls' ? 3 : 1 / 3))) < 0.35, JSON.stringify([rhy, play, R.ratio])); }
+  // another string's notes, or some other pattern
+  const seq = [57, 59, 57, 60, 57, 62], fr = []; for (let x = 0; x < 20; x += 1 / 60) fr.push({ t: x, midi: { 57: 71, 59: 73, 60: 74, 62: 76 }[seq[Math.floor(x / 0.25) % 6]], rms: 0.05 });
+  const R = FW.scoreSet(fr, 2, { ...FW.DEF }, 60); assert.ok(R.ratio == null && R.why === 'lost', JSON.stringify(R)); assert.match(FW.verdict({ ...R, metro: true }, [], FW.DEF, {}).tips[0].how, /couldn’t follow the pattern/);
+  const good = FW.verdict({ ...dotted({ click: 60 }), metro: true }, [], FW.DEF, {}); assert.ok(good.chips.find(c => c.label === 'Ratio').cls === 'ok' && good.chips.find(c => c.label === 'Rhythm').cls === 'ok' && !good.tips.some(t => /rhythm|short–long/i.test(t.head)), JSON.stringify(good));
+});
