@@ -1,6 +1,6 @@
 /* Practice Room: Small helpers, icons, and the fixed data the app is built from. */
 'use strict';
-const VERSION = 52;   // set by tools/release.mjs
+const VERSION = 53;   // set by tools/release.mjs
 const S = window.Scales, A = window.Audio2;
 const $ = (q, el = document) => el.querySelector(q);
 const $$ = (q, el = document) => [...el.querySelectorAll(q)];
@@ -35,6 +35,7 @@ const I = {
 /* ================= data ================= */
 const KEY = 'practice-room.v2', OLD_KEY = 'practice-room.v1';
 const KINDS = {
+  warm:    { label: 'Physical warm-up', tools: {} },
   tone:    { label: 'Tone shapes', tools: { metro: false, drone: false } },
   basic:   { label: 'Metronome practice', tools: { metro: true, drone: false } },
   vibrato: { label: 'Vibrato', tools: { metro: true, trace: false }, dailyTempo: 120 },

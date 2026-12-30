@@ -17,7 +17,8 @@ function vPractice(c) {
   if (st.kind === 'sight') main += '<div class="panel" id="m-sight"></div>';
   if (st.kind === 'fingers') main += '<div class="panel" id="m-fingers"></div>';
   if (st.kind === 'shift') main += '<div class="panel" id="m-shift"></div>';
-  const hasMain = ['tone', 'scales', 'scalevar', 'pieces', 'sight', 'fingers', 'shift'].includes(st.kind);
+  if (st.kind === 'warm') main += '<div class="panel" id="m-warm"></div>';
+  const hasMain = ['warm', 'tone', 'scales', 'scalevar', 'pieces', 'sight', 'fingers', 'shift'].includes(st.kind);
   if (!hasMain && !on.length) main += `<div class="hero"><div><div class="big tm ok" id="hero-tm">0:00</div><p class="muted">of ${fmtMin(st.min)}</p></div></div>`;
   const order = ['metro', 'drone', 'trace'].filter(t => on.includes(t));
   // wide landscape: the step's main thing on the left, tools stacked in a column on the right, all on one screen.
@@ -52,6 +53,7 @@ function vPractice(c) {
   if (st.kind === 'pieces') mountPieces($('#m-pieces'), st);
   if (st.kind === 'fingers') mountFingers($('#m-fingers'), st);
   if (st.kind === 'shift') mountShift($('#m-shift'));
+  if (st.kind === 'warm') mountWarm($('#m-warm'), st);
   if (on.includes('metro')) mountMetro($('#p-metro'), st.kind === 'fingers' ? { key: 'fw' + fwDrill(), def: FW.TEMPO0[fwDrill()] } : { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
   if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
   if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: stand || !!staged, compact: (stand || !!staged) && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: !['scales', 'scalevar', 'vibrato', 'shift'].includes(st.kind), shift: st.kind === 'shift' ? shiftLanes : null });

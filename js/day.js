@@ -64,6 +64,15 @@ function longerShifting() {
   }
   state.shiftLongV = 1; save();
 }
+// Two minutes of physical warm-up at the start of every session, straight after tuning. Done once, and not in the middle
+// of a day that's already under way.
+function warmUpFirst() {
+  if (state.warmV) return;
+  const d = state.day; if (d && Object.values(d.prog).some(p => p.el > 0 || p.done)) return;
+  for (const s of state.sessions) if (s.steps.length && !s.steps.some(x => x.kind === 'warm')) s.steps.unshift({ id: uid(), name: 'Warm-up', min: 2, kind: 'warm', note: '' });
+  if (d) d.idx = 0;
+  state.warmV = 1; save();
+}
 function ensureDay() {
   const k = dayKey();
   if (state.day && state.day.date === k) return false;
@@ -81,7 +90,7 @@ function ensureDay() {
     // an alternating section only gives up its turn once it has been practised
     for (const g of altGroups(prevSteps)) { const id = (prev.alt || {})[g]; if (id && prev.prog[id] && prev.prog[id].el > 60) (state.altLast = state.altLast || {})[g] = id; }
   }
-  state.day = null; lighterSaturday(); shiftForTrills(); longerShifting();
+  state.day = null; lighterSaturday(); shiftForTrills(); longerShifting(); warmUpFirst();
   state.day = { date: k, idx: 0, prog: {}, running: false, since: 0, lastSeen: Date.now(), finished: false, tuned: false, tempo: {}, scales: { i: 0, done: {} }, plan: planFor() };
   pickAlts();
   schedPlan();
@@ -108,6 +117,7 @@ function pauseTimer(at) {
 // resumes its timer if it was left paused
 function autoResume() {
   const d = state.day;
+  if (curStep() && curStep().kind === 'warm') return;   // (no violin in the warm-up, so a sound isn't playing)
   if (route !== 'practice' || !d || d.running || d.finished || !d.tuned || !state.steps.length) return;
   startTimer(); tickTop(); toast('Timer resumed');
 }
@@ -151,7 +161,7 @@ function checkAway() {
 const QUIET = 90e3, quiet = { heard: 0, ev: 0 };
 setInterval(() => {
   const d = state.day, now = Date.now();
-  if (!d || !d.running || document.visibilityState !== 'visible' || now - quiet.ev > 3000) return;
+  if (!d || !d.running || document.visibilityState !== 'visible' || now - quiet.ev > 3000 || curStep() && curStep().kind === 'warm') return;
   const from = Math.max(quiet.heard, d.since);
   if (now - from < QUIET) return;
   pauseTimer(from); tickTop();

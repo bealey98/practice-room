@@ -40,7 +40,7 @@ function vSettings(c) {
   $('#st-kow').onchange = e => { s.keyOfWeek = e.target.value; state.day.scales = { i: 0, done: {} }; state.day.svSc = null; state.day.coreReview = null; state.day.svDrill = null; save(); };
   $('#st-a').onchange = e => { s.aRef = +e.target.value; A.setARef(s.aRef); save(); };
   $('#st-day').onchange = e => { s.dayStart = +e.target.value; save(); };
-  $('#st-restart').onclick = () => { if (!twoTap('restart', 'Tap again to restart today')) return; pauseTimer(); stopStepAudio(); const o = state.day; state.day = null; ensureDay(); ['plan', 'alt', 'svPat', 'coreAB', 'coreReview', 'fwDrill', 'bow', 'svDrill', 'shift', 'withIn'].forEach(k => { if (o[k] != null) state.day[k] = o[k]; }); save(); go('practice'); };
+  $('#st-restart').onclick = () => { if (!twoTap('restart', 'Tap again to restart today')) return; pauseTimer(); stopStepAudio(); const o = state.day; state.day = null; ensureDay(); ['plan', 'alt', 'svPat', 'coreAB', 'coreReview', 'fwDrill', 'bow', 'svDrill', 'shift', 'withIn', 'warm'].forEach(k => { if (o[k] != null) state.day[k] = o[k]; }); save(); go('practice'); };
   const dump = () => JSON.stringify(state);
   $('#st-copy').onclick = async () => { try { await navigator.clipboard.writeText(dump()); toast('Backup copied'); } catch (e) { $('#st-text').value = dump(); toast('Copy the text from the box'); } };
   // the download also carries the long-term log (recordings are exported separately)

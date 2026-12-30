@@ -93,6 +93,16 @@
 /* long bows: these keep their room, so the picture under them never has to change size */
 .tn-ok{display:inline-block;width:1.1em;text-align:left}#tn-str small{font-variant-numeric:tabular-nums}.tn-last{font-weight:600;min-width:15.5em;min-height:1.5em;text-align:right;white-space:nowrap}
 @media (max-width:640px){.tn-last{min-width:0;flex:1 0 100%;order:-1;text-align:left}}
+/* warm-up: big enough to follow standing back from the screen */
+.wu{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:clamp(12px,4vw,56px);align-items:center;max-width:1050px;margin:0 auto;width:100%}
+.wu-f{width:100%;height:min(54vh,430px);fill:none;stroke:var(--acc-bg);stroke-linecap:round}.wu-f .dot{fill:var(--acc-bg);stroke:none}.wu-f .path{stroke:var(--mute);stroke-width:2.5;stroke-dasharray:1 7}.wu-f .palm{fill:color-mix(in srgb,var(--acc-bg) 28%,transparent)}
+.wu h2{font-size:clamp(28px,4.6vw,54px);margin:0;line-height:1.1}.wu p{font-size:clamp(17px,2.1vw,25px);line-height:1.4;margin:10px 0 14px;min-height:2.8em}.wu-c{display:flex;align-items:baseline;gap:18px;margin-bottom:14px}.wu-c b{font-size:clamp(44px,7vw,84px);line-height:1;min-width:1.3em;font-variant-numeric:tabular-nums}
+.wu .row button{min-height:52px;min-width:92px}.wu .row button:disabled{opacity:.35}
+#m-warm{display:grid;align-content:center;flex:1 1 auto}.wu-f{overflow:visible}
+.wu-bar{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;max-width:1050px;width:100%;margin:10px auto 0}.wu-bar button{min-height:32px;padding:0;background:none;display:grid;align-items:center}.wu-bar button::before{content:'';grid-area:1/1;height:8px;border-radius:9px;background:var(--surf2)}.wu-bar i{grid-area:1/1;height:8px;border-radius:9px;background:var(--acc-bg);width:0}
+.wu-n{text-align:center;margin:4px 0 0}
+@media (orientation:portrait){.wu{grid-template-columns:1fr;gap:6px;text-align:center}.wu-f{height:min(38vh,430px)}.wu-c,.wu .row{justify-content:center}}
+@media (max-height:520px){.wu-f{height:44vh}.wu h2{font-size:26px}.wu p{font-size:16px;margin:4px 0 6px}.wu-c{margin-bottom:6px}.wu-c b{font-size:38px}.wu .row button{min-height:40px}.wu-bar{margin-top:4px}.wu-bar button{min-height:22px}.wu-n{display:none}}
 /* section times */
 .ti-r input::-webkit-inner-spin-button{appearance:none;margin:0}
 .mlist .t svg.i{width:15px;height:15px;margin-left:6px;vertical-align:-2px}
