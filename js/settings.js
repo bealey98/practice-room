@@ -24,10 +24,11 @@ function vSettings(c) {
         <div class="row"><button id="st-copy">Copy backup</button><button id="st-dl">Download backup</button><button id="st-pick">Restore from file</button><input type="file" id="st-file" accept=".json,application/json" hidden></div>
         <textarea id="st-text" aria-label="Backup text" placeholder="Or paste backup text here" style="margin-top:8px"></textarea><button id="st-restore" style="margin-top:8px">Restore pasted backup</button></div>
       <p class="muted small" style="margin:0">Cello drone samples: VSCO 2 Community Edition (public domain, CC0).</p>
-      <div><b>Recent days</b>${state.history.length ? `<ol class="mlist">${state.history.slice(0, 10).map(h => `<li style="grid-template-columns:minmax(0,1fr) auto;cursor:default"><span>${esc(new Date(h.date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${h.steps.filter(x => x.done).length}/${h.steps.length} sections</span><span class="t">${fmt(h.steps.reduce((a, x) => a + x.el, 0))}</span></li>`).join('')}</ol>` : '<p class="muted small">Finished days appear here.</p>'}</div>
+      <div><b>Recent days</b>${state.history.length ? `<ol class="mlist">${state.history.slice(0, 10).map((h, i) => `<li style="grid-template-columns:minmax(0,1fr) auto" data-day="${i + 1}"><span>${esc(new Date(h.date + 'T12:00').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }))} · ${h.steps.filter(x => x.done).length}/${h.steps.length} sections</span><button class="t">${fmt(h.steps.reduce((a, x) => a + x.el, 0))}${I.edit}<span class="vh"> Correct the times</span></button></li>`).join('')}</ol>` : '<p class="muted small">Finished days appear here.</p>'}</div>
     </div></details></div>`;
   const segOn = (id, fn) => { $('#' + id).onclick = e => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); save(); render(); } }; };
   $('#st-rec').onclick = () => go('record');
+  $$('[data-day]').forEach(li => li.onclick = () => openTimes(+li.dataset.day));
   mountVersion($('#st-ver'));
   segOn('st-theme', v => { s.theme = v; applyTheme(); });
   segOn('st-look', v => { s.look = v; applyTheme(); });

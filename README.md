@@ -11,7 +11,7 @@ Plain scripts, loaded in the order listed in `index.html`; there is no build ste
 | In `js/` | What it does |
 | --- | --- |
 | `core`, `state`, `day` | Helpers and fixed data; saved state, sessions and scheduling; the practice day and timer |
-| `shell`, `practice`, `screens`, `settings`, `boot` | Navigation, the practice screen, sessions and tool screens, settings, start-up |
+| `shell`, `times`, `practice`, `screens`, `settings`, `boot` | Navigation, the practice screen, sessions and tool screens, settings, start-up |
 | `audio` | Drone, metronome, microphone and pitch detection |
 | `scales`, `scale-items`, `score`, `spots`, `scales-view` | Notes, fingerings and notation; today's list; scoring; trouble spots; the scales step |
 | `tone`, `fingers` + `fingers-view`, `shift` + `shift-view`, `sight-pieces` + `sight-view`, `pieces`, `tools`, `trace` | The other sections and panels |

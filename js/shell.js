@@ -11,7 +11,7 @@ function announce(html) { const d = document.createElement('div'); d.innerHTML =
   const isOpen = () => !$('#menu').hidden || !$('#sheet').hidden;
   const sync = () => {
     const app = $('.app'), was = app.inert, now = isOpen(); app.inert = now;
-    if (now && !was) { from = document.activeElement; const b = $((!$('#sheet').hidden ? '#sheet' : '#menu') + ' button'); if (b) b.focus({ preventScroll: true }); }
+    if (now && !was) { from = document.activeElement; const q = !$('#sheet').hidden ? '#sheet' : '#menu', b = $(q + ' [data-first]') || $(q + ' button'); if (b) b.focus({ preventScroll: true }); }
     if (!now && was) { const back = from && (from.isConnected ? from : from.id && document.getElementById(from.id)); if (back) back.focus({ preventScroll: true }); from = null; }   // the bar may have been redrawn meanwhile
   };
   const mo = new MutationObserver(sync); ['#menu', '#sheet'].forEach(q => mo.observe($(q), { attributes: true, attributeFilter: ['hidden'] }));
@@ -107,17 +107,20 @@ setInterval(() => { if (document.visibilityState === 'visible') tickTop(); }, 50
 
 /* ================= next sheet ================= */
 function openNextSheet() {
-  const sh = $('#sheet'), st = curStep();
+  const sh = $('#sheet'), st = curStep(); let add = 0;   // minutes put on or taken off, kept only if you finish or leave
+  const so = () => Math.max(0, elapsed(st) + add * 60), show = () => { const v = $('#ns-t', sh); if (v) v.textContent = fmt(so()); else clearInterval(tk); }, tk = setInterval(() => { if (sh.hidden) clearInterval(tk); else show(); }, 500);
   sh.className = 'sheet'; sh.hidden = false;
-  sh.innerHTML = `<div class="box"><div class="muted small">${esc(st.name)} · ${fmt(elapsed(st))} so far</div>
+  sh.innerHTML = `<div class="box"><div class="ns-time"><span class="grow">${esc(st.name)}<small class="muted"> of ${st.min} min</small></span>${[-5, -1].map(v => `<button data-m="${v}" aria-label="${-v} minute${v < -1 ? 's' : ''} less">−${-v}</button>`).join('')}<b id="ns-t">${fmt(elapsed(st))}</b>${[1, 5].map(v => `<button data-m="${v}" aria-label="${v} minute${v > 1 ? 's' : ''} more">+${v}</button>`).join('')}</div>
     <div class="reset"><div class="muted small">Quick reset</div>Lower violin · Roll shoulders down &amp; back · Unclench jaw</div>
-    <button class="primary" id="ns-done">Complete section</button>
+    <button class="primary" id="ns-done" data-first>Complete section</button>
     <button id="ns-later">Come back later</button>
     <button class="ghost" id="ns-cancel">Cancel</button></div>`;
   const close = () => { sh.hidden = true; };
   sh.onclick = e => { if (e.target === sh) close(); };
-  $('#ns-done').onclick = () => { close(); leaveStep(true); };
-  $('#ns-later').onclick = () => { close(); leaveStep(false); };
+  $$('[data-m]', sh).forEach(b => b.onclick = () => { add = Math.max(add + +b.dataset.m, -elapsed(st) / 60); show(); });
+  const keep = () => { if (add) { const t = so(); prog(st.id).el = t; if (state.day.running) state.day.since = Date.now(); add = 0; } close(); };
+  $('#ns-done').onclick = () => { keep(); leaveStep(true); };
+  $('#ns-later').onclick = () => { keep(); leaveStep(false); };
   $('#ns-cancel').onclick = close;
 }
 
@@ -135,10 +138,9 @@ function openMenu() {
   m.innerHTML = `<div class="drawer" role="dialog" aria-label="Menu">
     <div class="dw-top">${going ? '<button class="dw-tm tm" id="dw-tm"></button><button class="next" id="dw-next">Next ›</button>' : '<span></span><span></span>'}<button class="icon ghost dw-x" id="dw-x" aria-label="Close menu">✕</button></div>
     <div class="row"><b class="grow" style="font-size:18px">Today${state.sessions.length > 1 ? ` <span class="muted small" style="font-weight:400">· ${esc(sess().name)}</span>` : ''}</b><span class="muted small">${fmt(state.steps.reduce((a, s) => a + elapsed(s), 0))} of ${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>
-    <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><button class="lk">${esc(s.name)}</button><button class="t" data-et="${i}">${fmt(elapsed(s))} / ${s.min}m<span class="vh"> Set the time for ${esc(s.name)}</span></button></li>`).join('')}</ol>
+    <ol class="mlist">${state.steps.map((s, i) => `<li data-i="${i}" class="${prog(s.id).done ? 'done' : ''} ${i === d.idx && d.tuned && !d.finished ? 'cur' : ''}"><span class="n">${prog(s.id).done ? '✓' : i + 1}</span><button class="lk">${esc(s.name)}</button><button class="t" data-et="${i}">${fmt(elapsed(s))} / ${s.min}m${I.edit}<span class="vh"> Set the time for ${esc(s.name)}</span></button></li>`).join('')}</ol>
     <details class="dw-opts" ${dwOpts || !standOn() ? 'open' : ''}><summary>Change today</summary><div class="dw-in">
-      <p class="muted small" style="margin:2px 10px 0">Tap a time in the list to set it yourself, e.g. for practice done in another app.</p>
-      <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit session</button><button class="ghost" data-r="sessions">Sessions</button>
+      <div class="row" style="gap:4px"><button class="ghost" data-r="edit" style="display:flex;gap:8px;align-items:center">${I.edit}Edit session</button><button class="ghost" data-r="sessions">Sessions</button><button class="ghost" id="mn-times">Section times</button>
       ${altGroups(sess().steps).map(g => { const base = sess().steps, ms = base.filter(x => x.alt === g), i = ms.findIndex(x => x.id === altPick(base, g)), nx = ms[(i + 1) % ms.length]; return `<button class="ghost small" data-swap="${g}">${esc(altName(base, nx))} instead today</button>`; }).join('')}
       ${sess().steps.filter(x => x.every && (p => p && altPick(sess().steps, p.alt) === p.id)(partnerOf(sess().steps, x))).map(x => `<button class="ghost small" data-in="${x.id}">${inToday(x) ? 'Leave out' : 'Add'} ${esc(x.name.toLowerCase())} today</button>`).join('')}</div>
       ${state.sessions.length > 1 ? `<div ${rowS}><span class="muted">Session today</span>${sessPick('mn-plan')}</div>` : ''}
@@ -148,44 +150,19 @@ function openMenu() {
     <h4>Tools</h4>
     <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="settings">${I.gear}Settings</button></div>
   </div>`;
-  $('#dw-x').onclick = closeMenu;
+  $('#dw-x').onclick = closeMenu; $('#mn-times').onclick = () => openTimes();
   if (going) { $('#dw-tm').onclick = () => { state.day.running ? pauseTimer() : startTimer(); tickTop(); }; $('#dw-next').onclick = () => { closeMenu(); openNextSheet(); }; tickTop(); }
   const reopen = () => { dwOpts = standOn(); openMenu(); };
   $('.dw-opts', m).ontoggle = e => { if (!m.hidden && e.target.isConnected) dwOpts = standOn() && e.target.open; };
   m.onclick = e => { if (e.target === m) closeMenu(); };
   $$('[data-r]', m).forEach(b => b.onclick = () => go(b.dataset.r));
   $$('.mlist li', m).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
-  $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); editTime(b.closest('li'), state.steps[+b.dataset.et]); });
+  $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); openTimes(0, +b.dataset.et); });
   const svB = $('#mn-sv', m); if (svB) svB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.svPat = b.dataset.v; state.day.svSc = null; save(); if (curStep() && curStep().kind === 'scalevar') go('practice'); reopen(); };
   const abB = $('#mn-ab', m); if (abB) abB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.coreAB = b.dataset.v; state.day.scales = { i: 0, done: {} }; state.day.coreReview = null; save(); if (curStep() && curStep().kind === 'scales') go('practice'); reopen(); };
   $$('[data-swap]', m).forEach(b => b.onclick = () => { stopStepAudio(); const nx = swapAlt(b.dataset.swap); toast(`${altName(sess().steps, nx)} today`); go('practice'); });
   $$('[data-in]', m).forEach(b => b.onclick = () => { const x = sess().steps.find(q => q.id === b.dataset.in); stopStepAudio(); setIn(x, !inToday(x)); go('practice'); reopen(); });
   bindSessPick('mn-plan', m, reopen);
-}
-// set a section's time by hand: minutes (and optionally seconds), and whether it's done
-function editTime(li, st) {
-  const e = Math.round(elapsed(st)), p = prog(st.id);
-  li.onclick = null; li.classList.add('editing');
-  li.innerHTML = `<span class="n">${p.done ? '✓' : ''}</span><span>${esc(st.name)}</span>
-    <span class="et"><input type="number" inputmode="numeric" min="0" max="600" value="${Math.floor(e / 60)}" aria-label="Minutes"><span>m</span>
-    <input type="number" inputmode="numeric" min="0" max="59" value="${e % 60}" aria-label="Seconds"><span>s</span></span>
-    <span class="et-row"><label><input type="checkbox" ${p.done ? 'checked' : ''}> Done</label><button class="ghost small" data-x>Cancel</button><button class="primary small" data-ok>Set</button></span>`;
-  const [mi, si] = $$('input[type=number]', li), dn = $('input[type=checkbox]', li);
-  li.addEventListener('click', ev => ev.stopPropagation());
-  mi.focus(); mi.select();
-  $('[data-x]', li).onclick = openMenu;
-  const ok = () => {
-    const secs = Math.max(0, (+mi.value || 0) * 60 + Math.min(59, +si.value || 0)), d = state.day;
-    const cur = curStep() && curStep().id === st.id && d.running;
-    p.el = secs; if (cur) d.since = Date.now();
-    const wasDone = p.done; p.done = dn.checked;
-    // marking the section you're on as done moves on, as Next would
-    if (p.done && !wasDone && curStep() && curStep().id === st.id && d.tuned && !d.finished) { p.el = secs; if (d.running) d.since = Date.now(); save(); closeMenu(); leaveStep(true); return; }
-    if (state.steps.every(x => prog(x.id).done)) d.finished = true; else if (d.finished && !p.done) d.finished = false;
-    save(); toast(`${st.name}: ${fmt(secs)}`); render(); openMenu();
-  };
-  $('[data-ok]', li).onclick = ok;
-  [mi, si].forEach(x => x.onkeydown = ev => { if (ev.key === 'Enter') ok(); });
 }
 function closeMenu() { $('#menu').hidden = true; dwOpts = false; }
 
@@ -206,6 +183,6 @@ function vFinished(c) {
   c.innerHTML = `<div class="hero"><div><div class="muted">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
     <h1 style="font-size:clamp(34px,5vw,56px);margin:6px 0">Routine complete</h1>
     <p class="muted">${fmt(used)} practised · ${fmtMin(plan)} planned</p>
-    <button style="margin-top:14px" id="fin-menu">Go back to a section</button></div></div>`;
-  $('#fin-menu').onclick = openMenu;
+    <div class="row" style="justify-content:center;margin-top:14px"><button id="fin-menu">Go back to a section</button><button id="fin-times">Correct the times</button></div></div></div>`;
+  $('#fin-menu').onclick = openMenu; $('#fin-times').onclick = () => openTimes();
 }

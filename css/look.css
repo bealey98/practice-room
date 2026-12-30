@@ -77,7 +77,6 @@
 .stand #m-sight h2{font-size:22px}
 .stand #sr-score{margin:4px 0}
 .stand .notes{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
-.stand .notes li{align-items:flex-start;border-radius:20px}.stand .notes li.editing{grid-column:1/-1}
 .stand .tone svg{max-height:200px;margin:4px 0}.stand .tone h2{font-size:26px}
 .stand .fw-score{margin:4px 0}
 .stand .panel.hero .metro .bpm{font-size:min(230px,30vh,27vw)}
@@ -94,6 +93,16 @@
 /* long bows: these keep their room, so the picture under them never has to change size */
 .tn-ok{display:inline-block;width:1.1em;text-align:left}#tn-str small{font-variant-numeric:tabular-nums}.tn-last{font-weight:600;min-width:15.5em;min-height:1.5em;text-align:right;white-space:nowrap}
 @media (max-width:640px){.tn-last{min-width:0;flex:1 0 100%;order:-1;text-align:left}}
+/* section times */
+.ti-r input::-webkit-inner-spin-button{appearance:none;margin:0}
+.mlist .t svg.i{width:15px;height:15px;margin-left:6px;vertical-align:-2px}
+.sheet .box.times{width:min(600px,96vw);max-height:96vh;max-height:96dvh;grid-template-rows:auto minmax(0,1fr) auto;padding:14px 18px}.ti-h{flex-wrap:nowrap;text-align:center}.sheet .times .ti-h button{min-height:44px}.ti-new svg{transform:scaleX(-1)}.ti-h button:disabled{opacity:.25}
+.ti-list{overflow:auto;display:grid;gap:4px;align-content:start}.ti-r{display:grid;grid-template-columns:36px minmax(0,1fr) 44px 58px 44px 66px;gap:6px;align-items:center}.ti-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sheet .times .ti-r button{min-height:44px;min-width:0;padding:0;font-size:21px}.ti-r input{width:100%;min-width:0;padding:0 4px;text-align:center;font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;-moz-appearance:textfield;appearance:textfield}
+.sheet .times .ti-r .ti-done{min-height:32px;height:32px;width:32px;border-radius:50%;font-size:15px;color:transparent;background:none;border:1.5px solid var(--mute)}.sheet .times .ti-r .ti-done.on{background:var(--good);border-color:var(--good);color:var(--done-ink,#06240f)}.sheet .times #ti-ok:disabled{opacity:.45}
+.ns-time{display:flex;align-items:center;gap:6px}.ns-time b{min-width:4.2em;text-align:center;font-size:21px;font-variant-numeric:tabular-nums}.sheet .box .ns-time button{min-height:44px;min-width:46px;padding:0 8px;font-size:16px}
+@media (max-width:640px){.ti-r{grid-template-columns:32px minmax(0,1fr) 40px 50px 40px;gap:4px}.ti-of{display:none}.ns-time{flex-wrap:wrap}.ns-time .grow{flex:1 0 100%}.ns-time b{flex:1}}
+@media (max-height:520px){.sheet .box.times{padding:8px 14px;gap:6px}.sheet .times .ti-r button{min-height:36px}.ti-r input{min-height:36px}.sheet .times>.row button{min-height:40px}}
 /* picking a shift off the string */
 .pk-svg{width:100%;display:block;margin-top:4px;font-size:15px;touch-action:manipulation}.pk-b{fill:#23332c}.pk-s{stroke:#e9e3d0;stroke-width:3}.pk{cursor:pointer}.pk circle{fill:#dfe8de}.pk text{fill:#143c2e;font-weight:600;font-size:14px}
 .pk.on circle{fill:#f2c14e}.pk.on text{font-size:17px;font-weight:700}.pk:focus-visible{outline:none}.pk:focus-visible circle{stroke:#3d9df3;stroke-width:4}.pk-a{fill:none;stroke:currentColor;stroke-width:2.5;stroke-dasharray:1 7;stroke-linecap:round}.pk-l{fill:currentColor;font-size:14px}
@@ -160,11 +169,8 @@
 .dw-top .next{background:var(--acc-bg);color:var(--acc-ink)}
 [data-look=stand] .dw-x{display:inline-grid}
 [data-look=stand] .drawer .mlist{flex:0 1 auto;min-height:0;grid-auto-rows:minmax(0,46px);overflow:hidden}
-[data-look=stand] .drawer .mlist:has(.editing){grid-auto-rows:auto}
 [data-look=stand] .drawer .mlist li{min-height:0;padding:0 10px;border-radius:14px}
-[data-look=stand] .drawer .mlist li.editing{padding:8px 10px}
 [data-look=stand] .drawer .mlist li.cur{background:var(--acc-bg);color:var(--acc-ink);font-weight:700}[data-look=stand] .drawer .mlist li.cur .t,[data-look=stand] .drawer .mlist li.cur .n{color:inherit}
-[data-look=stand] .drawer .mlist li.cur.editing{background:var(--surf2);color:var(--ink);font-weight:400}
 [data-look=stand] .drawer .mlist li:not(.cur) .n{border-color:var(--mute)}
 [data-look=stand] .drawer .mlist .lk{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 [data-look=stand] .drawer .tools{margin-top:auto;grid-template-columns:repeat(3,minmax(0,1fr))}
