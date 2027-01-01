@@ -12,7 +12,7 @@ function fwSummary(e) {
 }
 function mountFingers(el, st) {
   const drill = fwDrill(), D = FW.DRILLS[drill], key = 'fw' + drill;
-  const o = Object.assign({}, FW.DEF, state.fw.opts);
+  const o = FW.choices(state.fw.opts); state.fw.opts = { ...o };
   // the crossings drill starts each day 8 below the ladder's best clean tempo
   if (drill === 4 && state.fw.maxClean && !state.day.fw4) { state.tempo.fw4 = Math.max(40, state.fw.maxClean - 8); state.day.fw4 = true; save(); }
   const bpmNow = () => state.tempo[key] || FW.TEMPO0[drill];
@@ -42,15 +42,15 @@ function mountFingers(el, st) {
   };
   drawScore();
   $$('#fw-d button', el).forEach(b => b.onclick = () => { const v = +b.dataset.v; if (v === drill) return; if (A.Metro.on && metroOwner === key) A.Metro.stop(); state.day.fwDrill = v; save(); render(); });
-  $$('.fw-opts .seg-ctl', el).forEach(g => g.onclick = e => {
-    const b = e.target.closest('button'); if (!b) return; const k = g.dataset.k; let v = b.dataset.v;
+  $('.fw-opts', el).onclick = e => {
+    const b = e.target.closest('[data-k] button'); if (!b) return; const k = b.closest('[data-k]').dataset.k; let v = b.dataset.v;
     if (k === 'pos' || k === 'slur') v = +v;
     o[k] = state.fw.opts[k] = v;
     if (k === 'pos') o.pat = state.fw.opts.pat = v === 1 ? '23' : '34';   // the usual shape in each position
     save();
-    $('.fw-opts', el).innerHTML = opts(); $$('.fw-opts .seg-ctl', el).forEach(x => x.onclick = g.onclick);
+    $('.fw-opts', el).innerHTML = opts();
     drawScore();
-  });
+  };
   if (!A.Mic.running) micGate($('#fw-mic', el), () => {});
   const res = $('#fw-res', el);
   const idle = () => { res.innerHTML = `<p class="muted small" style="margin:0">Play when you’re ready, for as long as you like. Rest whenever you want: a pause of a couple of seconds scores the set you just played.</p>`; };

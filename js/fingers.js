@@ -23,6 +23,9 @@
   const PAIRS = { EA: ['E', 'A'], AD: ['A', 'D'], DG: ['D', 'G'] };
   const RHY = { ls: 'Long–short', sl: 'Short–long', even: 'Even' };
   const DEF = { str: 'A', pos: 1, pat: '23', slur: 4, rhy: 'ls', cell: 'alt', pair: 'EA' };
+  const CAN = { str: STRINGS, pos: [1, 3], pat: ['23', '12', '34'], slur: [4, 8], rhy: ['ls', 'sl', 'even'], cell: ['alt', 'sch'], pair: ['EA', 'AD', 'DG'] };
+  // saved choices, with anything that isn't one of its own choices put back to the usual
+  const choices = o => { const r = {}; for (const k in DEF) r[k] = o && CAN[k].includes(o[k]) ? o[k] : DEF[k]; return r; };
   const TEMPO0 = { 1: 60, 2: 60, 3: 60, 4: 60 };
 
   // ---------- notes and notation
@@ -361,5 +364,5 @@
     return { d: 0, msg: `Holding the tempo: ${why}.` };
   }
 
-  root.FW = { settleBase, settlePrior, baseKey, DRILLS, DEF, TEMPO0, RHY, PAIRS, PAT_LABEL, STRINGS, notesOf, abcOf, segment, settling, duty, rhythm, scoreSet, verdict, ladder, fingerMidi, spell };
+  root.FW = { settleBase, settlePrior, baseKey, DRILLS, DEF, CAN, choices, TEMPO0, RHY, PAIRS, PAT_LABEL, STRINGS, notesOf, abcOf, segment, settling, duty, rhythm, scoreSet, verdict, ladder, fingerMidi, spell };
 })(typeof window !== 'undefined' ? window : globalThis);

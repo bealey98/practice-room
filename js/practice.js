@@ -4,6 +4,14 @@
 const WIDE = matchMedia('(min-width:900px) and (orientation:landscape)');
 WIDE.addEventListener('change', () => { if (route === 'practice' && !standOn()) render(); });   // (the Music stand layout resizes itself, so turning the tablet doesn't stop a run)
 function toolOn(st, tool) { const o = state.stepTools[st.id]; return o && tool in o ? o[tool] : !!KINDS[st.kind].tools[tool]; }
+// put a panel together. If something goes wrong in one, the others, the tools and the rest of the screen still work
+function panel(id, mount) {
+  try { mount(); } catch (e) {
+    console.error(e); logEvent('fault', { where: id, text: String(e && e.message).slice(0, 200) });
+    const el = $(id); if (!el) return;
+    el.innerHTML = '<p>This part couldn’t be shown. Everything else still works, and your practice is saved.</p><button data-again>Try again</button>'; $('[data-again]', el).onclick = () => render();
+  }
+}
 function vPractice(c) {
   const st = curStep(), K = KINDS[st.kind];
   const tools = Object.keys(K.tools);
@@ -47,16 +55,16 @@ function vPractice(c) {
     if (!hasMain && order.length === 1 && order[0] !== 'trace') { $('#tools-grid').style.cssText = 'max-width:640px;width:100%;margin:0 auto'; }
     if (!hasMain && on.length) c.style.justifyContent = 'center';
   }
-  if (st.kind === 'tone') mountTone($('#m-tone'), st);
-  if (st.kind === 'sight') mountSight($('#m-sight'), st);
-  if (st.kind === 'scales' || st.kind === 'scalevar') mountScalesStep($('#m-scales'), ctx, st);
-  if (st.kind === 'pieces') mountPieces($('#m-pieces'), st);
-  if (st.kind === 'fingers') mountFingers($('#m-fingers'), st);
-  if (st.kind === 'shift') mountShift($('#m-shift'));
-  if (st.kind === 'warm') mountWarm($('#m-warm'), st);
-  if (on.includes('metro')) mountMetro($('#p-metro'), st.kind === 'fingers' ? { key: 'fw' + fwDrill(), def: FW.TEMPO0[fwDrill()] } : { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) });
-  if (on.includes('drone')) mountDrone($('#p-drone'), ctx.drone);
-  if (on.includes('trace')) mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: stand || !!staged, compact: (stand || !!staged) && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: !['scales', 'scalevar', 'vibrato', 'shift'].includes(st.kind), shift: st.kind === 'shift' ? shiftLanes : null });
+  if (st.kind === 'tone') panel('#m-tone', () => mountTone($('#m-tone'), st));
+  if (st.kind === 'sight') panel('#m-sight', () => mountSight($('#m-sight'), st));
+  if (st.kind === 'scales' || st.kind === 'scalevar') panel('#m-scales', () => mountScalesStep($('#m-scales'), ctx, st));
+  if (st.kind === 'pieces') panel('#m-pieces', () => mountPieces($('#m-pieces'), st));
+  if (st.kind === 'fingers') panel('#m-fingers', () => mountFingers($('#m-fingers'), st));
+  if (st.kind === 'shift') panel('#m-shift', () => mountShift($('#m-shift')));
+  if (st.kind === 'warm') panel('#m-warm', () => mountWarm($('#m-warm'), st));
+  if (on.includes('metro')) panel('#p-metro', () => mountMetro($('#p-metro'), st.kind === 'fingers' ? { key: 'fw' + fwDrill(), def: FW.TEMPO0[fwDrill()] } : { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) }));
+  if (on.includes('drone')) panel('#p-drone', () => mountDrone($('#p-drone'), ctx.drone));
+  if (on.includes('trace')) panel('#p-trace', () => mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: stand || !!staged, compact: (stand || !!staged) && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: !['scales', 'scalevar', 'vibrato', 'shift'].includes(st.kind), shift: st.kind === 'shift' ? shiftLanes : null }));
   if (st.kind === 'shift') coverTrace();
   // tool switches along the bottom
   const dock = $('#dock');
