@@ -6,7 +6,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), at =
 const check = process.argv.includes('--check'), core = read('js/core.js'), now = +/const VERSION = (\d+);/.exec(core)[1];
 const v = check ? now : +(process.argv[2] || now + 1);
 if (!check) fs.writeFileSync(at('js/core.js'), core.replace(/const VERSION = \d+;/, `const VERSION = ${v};`));
-const list = ['index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', ...['css', 'fonts', 'js'].flatMap(d => fs.readdirSync(at(d)).sort().map(f => d + '/' + f)), ...fs.readdirSync(at('samples')).sort().map(f => 'samples/' + f)];
+const list = ['index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', ...['css', 'figures', 'fonts', 'js'].flatMap(d => fs.readdirSync(at(d)).sort().map(f => d + '/' + f)), ...fs.readdirSync(at('samples')).sort().map(f => 'samples/' + f)];
 const missing = [...read('index.html').matchAll(/<(?:script src|link rel="stylesheet" href)="([^"]+)"/g)].map(m => m[1]).filter(f => !list.includes(f));
 if (missing.length) { console.error('index.html asks for files that do not exist:', missing); process.exit(1); }
 const files = Object.fromEntries(list.map(f => [f, crypto.createHash('sha256').update(fs.readFileSync(at(f))).digest('hex').slice(0, 16)]));

@@ -26,4 +26,4 @@ Plain scripts, loaded in the order listed in `index.html`; there is no build ste
 
 To adjust the marking, export the marking data from the app (Settings, Recordings) and run `node tools/remark.mjs file.json`: it marks every saved run again and shows which grades would change.
 
-Cello samples: VSCO 2 Community Edition (CC0). Notation: abcjs (MIT).
+Warm-up figures: animated in Blender with the MakeHuman body (CC0); `tools/figures` has the script that makes them. Cello samples: VSCO 2 Community Edition (CC0). Notation: abcjs (MIT).
