@@ -38,7 +38,7 @@ function startClip(bits = 160000) {
       const secs = +(A.getCtx().currentTime - t0).toFixed(2), blob = await stop(); if (!blob || !blob.size) return null;
       const c = { t: Date.now(), v: VERSION, secs, size: blob.size, blob, meta: { ...meta, t0, rate: A.getCtx().sampleRate, aRef: state.settings.aRef, tuning: state.settings.traceTuning, floor: A.Mic.floor, thresh: A.Mic.thresh, lag: A.Mic.lag(), device: navigator.userAgent, columns: ['t', 'midi', 'rms', 'clarity', 'gated'], frames } };
       try {
-        if (meta.take) for (const old of await dbAll('clips')) if (old.meta.take === meta.take) await dbDo('clips', 'readwrite', s => s.delete(old.id));   // a retake replaces the last one
+        if (meta.take) for (const old of await dbAll('clips')) if (old.meta.take === meta.take) await dbDo('clips', 'readwrite', s => old.meta.prev ? s.delete(old.id) : s.put({ ...old, meta: { ...old.meta, prev: true } }));   // a retake replaces the last one, which is kept aside in case it's undone
         await dbDo('clips', 'readwrite', s => s.add(c)); keepStorage(); await pruneClips(); return c;
       } catch (e) { toast('The recording couldn’t be saved: this device may be short of space.'); return null; }
     }
@@ -50,6 +50,12 @@ function runClip(kind) {
   if (state.settings.keepClips) return startClip(); if (kind !== 'run' || state.settings.playBack === false) return null;
   const c = startClip(96000); if (!c) return null; const day = state.day.date;
   return { t0: c.t0, drop: () => c.drop(), async save(meta) { const n = meta.result ? meta.result.notes : []; if (!n.length || n.filter(x => x.on != null).length < n.length * 0.75) { c.drop(); return null; } const r = await c.save({ ...meta, auto: true, day }); await tidyRunClips().catch(() => {}); return r; } };
+}
+// take back a guided recording: the one before it returns if there was one, otherwise the card is empty again
+async function undoTake(take) {
+  const L = (await dbAll('clips')).filter(x => x.meta.take === take), now = L.find(x => !x.meta.prev), old = L.find(x => x.meta.prev);
+  if (now) await dbDo('clips', 'readwrite', s => s.delete(now.id)); if (old) { const { prev: _p, ...meta } = old.meta; await dbDo('clips', 'readwrite', s => s.put({ ...old, meta })); }
+  return !!old;
 }
 async function pruneClips() {
   const all = await dbAll('clips'); let total = all.reduce((a, c) => a + c.size, 0);
@@ -87,17 +93,17 @@ async function exportClips(clips, name) {
 /* ---- the recordings screen ---- */
 const mb = n => n < 1e6 ? Math.round(n / 1e3) + ' KB' : (n / 1e6).toFixed(1) + ' MB';
 function vRecord(c) {
-  let clips = [], nTraces = 0, cur = null, open = null, tick = 0, player = null;
+  let clips = [], before = {}, nTraces = 0, cur = null, open = null, tick = 0, player = null;
   const stopPlay = () => { if (player) { player.pause(); URL.revokeObjectURL(player.src); player = null; } };
   cleanup.push(() => { clearInterval(tick); stopPlay(); if (cur) cur.drop(); });
-  const load = async () => { try { clips = await dbAll('clips'); } catch (e) { clips = []; } try { nTraces = await traceDo('readonly', s => s.count()); } catch (e) {} draw(); };
+  const load = async () => { try { clips = await dbAll('clips'); } catch (e) { clips = []; } before = Object.fromEntries(clips.filter(x => x.meta.prev).map(x => [x.meta.take, x])); clips = clips.filter(x => !x.meta.prev); try { nTraces = await traceDo('readonly', s => s.count()); } catch (e) {} draw(); };
   const draw = () => {
     if (!c.isConnected || route !== 'record') return;
     const have = Object.fromEntries(clips.filter(x => x.meta.take).map(x => [x.meta.take, x])), runs = clips.filter(x => !x.meta.take && !x.meta.auto), autos = clips.length - runs.length - clips.filter(x => x.meta.take).length, parts = clipParts(clips);
     if (open == null) { const nx = TAKES.find(t => !have[t.id]); open = nx ? nx.id : ''; }
     c.innerHTML = `<div style="max-width:820px;width:100%;margin:0 auto;display:grid;gap:14px">
       <p class="muted" style="margin:0">Short recordings of real playing, so the listening can be tested on a violin rather than on guesses. Play each card the way it asks: knowing what you did is what makes them useful. They stay on this device until you export them.</p>
-      <ol class="takes">${TAKES.map((t, i) => { const h = have[t.id], on = open === t.id; return `<li class="panel ${on ? 'open' : ''}"><div class="row"><span class="n ${h ? 'ok' : ''}" aria-hidden="true">${h ? '✓' : i + 1}</span><button class="lk grow" data-open="${t.id}" aria-expanded="${on}">${t.name}${h ? `<span class="muted small"> · ${fmt(h.secs)}</span>` : ''}</button>${h ? `<button class="ghost small" data-play="${h.id}">Play</button>` : ''}</div>
+      <ol class="takes">${TAKES.map((t, i) => { const h = have[t.id], on = open === t.id; return `<li class="panel ${on ? 'open' : ''}"><div class="row"><span class="n ${h ? 'ok' : ''}" aria-hidden="true">${h ? '✓' : i + 1}</span><button class="lk grow" data-open="${t.id}" aria-expanded="${on}">${t.name}${h ? `<span class="muted small"> · ${fmt(h.secs)}</span>` : ''}</button>${h ? `<button class="ghost small" data-play="${h.id}">Play</button><button class="ghost small" data-undo="${t.id}">${before[t.id] ? 'Undo retake' : 'Remove'}<span class="vh"> ${t.name}</span></button>` : ''}</div>
         ${on ? `<p>${t.how}</p><div class="row"><button class="${cur ? 'on' : 'primary'}" id="rc-go">${cur ? 'Stop and keep' : h ? 'Record again' : 'Record'}</button>${cur ? '<button class="ghost" id="rc-x">Cancel</button><span id="rc-t" class="muted"></span>' : ''}</div>` : ''}</li>`; }).join('')}</ol>
       <div class="panel"><div class="row"><span class="grow">Keep recordings of my scale runs<div class="muted small">Adds the sound of each Check run and timed run, up to ${mb(CLIP_CAP)} in all; the oldest go first.</div></span><div class="seg-ctl" id="rc-keep"><button data-v="1" ${sel(state.settings.keepClips)}>On</button><button data-v="0" ${sel(!state.settings.keepClips)}>Off</button></div></div></div>
       <div class="panel"><div class="row"><span class="grow">Play back my best runs in the report<div class="muted small">Records timed scale runs, and keeps only the first and best of each scale this month${autos ? ` (${autos} now)` : ''}. Past months keep three at most.</div></span><div class="seg-ctl" id="rc-auto"><button data-v="1" ${sel(state.settings.playBack !== false)}>On</button><button data-v="0" ${sel(state.settings.playBack === false)}>Off</button></div></div></div>
@@ -106,6 +112,7 @@ function vRecord(c) {
         ${parts.map((p, i) => `<button data-part="${i}">${parts.length > 1 ? `Export part ${i + 1}` : 'Export'}</button>`).join('')}${clips.length ? '<button class="ghost" id="rc-del">Delete all</button>' : ''}</div></div></div>`;
     $$('[data-open]', c).forEach(b => b.onclick = () => { if (cur) return; open = open === b.dataset.open ? '' : b.dataset.open; draw(); });
     $$('[data-play]', c).forEach(b => b.onclick = () => { const was = player && player.dataset.id === b.dataset.play; stopPlay(); if (was) return; player = new Audio(URL.createObjectURL(clips.find(x => x.id === +b.dataset.play).blob)); player.dataset.id = b.dataset.play; player.play().catch(() => toast('Playback failed')); });
+    $$('[data-undo]', c).forEach(b => b.onclick = async () => { const id = b.dataset.undo, name = TAKES.find(t => t.id === id).name; if (cur) { toast('Finish this recording first'); return; } if (!twoTap('take' + id, before[id] ? 'Tap again to go back to the recording before this one' : 'Tap again to remove this recording')) return; stopPlay(); const back = await undoTake(id).catch(() => false); open = id; toast(back ? `${name}: back to the one before` : `${name}: removed. Record it again when you’re ready.`); load(); });
     $('#rc-keep', c).onclick = e => { const b = e.target.closest('button'); if (!b) return; state.settings.keepClips = b.dataset.v === '1'; if (state.settings.keepClips) keepStorage(); save(); draw(); };
     $('#rc-auto', c).onclick = e => { const b = e.target.closest('button'); if (!b) return; state.settings.playBack = b.dataset.v === '1'; save(); draw(); };
     $$('[data-part]', c).forEach(b => b.onclick = () => exportClips(parts[+b.dataset.part], `practice-room-recordings-${dayKey()}${parts.length > 1 ? '-' + (+b.dataset.part + 1) : ''}.zip`));

@@ -4,7 +4,7 @@ const reportHelp = (() => {
   const C = {}, D = skey => { if (!(skey in C)) { try { const [t, type, o, s, pat] = skey.split('|'); C[skey] = getScale(t, type, +o, s === 'null' || s === '' ? null : isNaN(+s) ? s : +s, pat || null); } catch (e) { C[skey] = null; } } return C[skey]; };
   return {
     open: k => { const d = D(k); return d ? d.notes.map((_, i) => isOpen(d, i)) : []; },
-    note: (k, i) => { const d = D(k), n = d && d.notes[i], st = d && d.chosen.result.states[i]; return n ? noteName(n) + (st ? ` on the ${S.STRINGS[st.s]} string` : '') : 'One note'; },
+key: t => S.prettyName(t) + ' major and minor', type: t => S.TYPES[t].label,
     name: k => { const [t, type, o, , pat] = k.split('|'); return `${S.prettyName(t)} ${typeLabel(type)}${pat ? ', ' + S.VARIATIONS[pat].label.toLowerCase() : `, ${['', 'one octave', 'two octaves', 'three octaves'][+o] || o + ' octaves'}`}`; },
     plan: date => { const w = new Date(date + 'T12:00').getDay(), x = state.sessions.find(q => q.days.includes(w) && q.steps.length) || mainSess(); return dayTotal(x.steps); },
     reset: () => { for (const k in C) delete C[k]; }
@@ -53,7 +53,7 @@ function cornerSheet(c, r) {
 }
 const noteDots = dev => { const n = dev.length, w = 460, h = 130, ok = dev.filter(v => v != null && Math.abs(v) <= 12).length; return { ok, n, svg: `<svg class="rp-dots" viewBox="0 0 ${w} ${h}" role="img" aria-label="${ok} of ${n} notes in tune"><rect x="0" y="${h / 2 - 15.6}" width="${w}" height="31.2" rx="6"/><path d="M0 ${h / 2}H${w}"/>${dev.map((v, i) => v == null ? '' : `<circle class="${Math.abs(v) <= 12 ? '' : 'x'}" cx="${(12 + i * (w - 24) / Math.max(1, n - 1)).toFixed(1)}" cy="${(h / 2 - clamp(v, -44, 44) * 1.3).toFixed(1)}" r="${n > 50 ? 4 : 5.5}"/>`).join('')}</svg>` }; };
 const MEDAL = '<svg class="rp-medal" viewBox="-26 -36 52 64" role="img" aria-label="Gold: your best ever"><path d="M-12 -36L-3 -36L4 -12L-6 -10Z" fill="#1d6b4c"/><path d="M12 -36L3 -36L-4 -12L6 -10Z" fill="#2f8a66"/><circle r="20" cy="6" fill="#c99a22"/><circle r="15" cy="6" fill="none" stroke="#8a6410" stroke-width="1.5"/></svg>';
-const highBody = (h, full) => `${h.gold ? MEDAL : ''}<div class="lab">${h.label}</div>${h.head ? `<div class="hd">${esc(h.head)}</div>` : ''}${h.big ? `<div class="bg">${h.from ? `<span>${h.from}</span><i aria-hidden="true">→</i><span class="vh">to</span>` : ''}<b>${h.big}</b>${h.unit ? `<em>${h.unit}</em>` : ''}</div>` : ''}${h.dots ? `<div class="od" aria-hidden="true">${h.dots.map(k => `<i class="${k ? '' : 'x'}"></i>`).join('')}</div>` : ''}${h.list ? `<ul>${h.list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${h.text && !(full && h.runs) ? `<div class="tx">${esc(h.text)}</div>` : ''}`;
+const highBody = (h, full) => `${h.gold ? MEDAL : ''}<div class="lab">${h.label}</div>${h.head ? `<div class="hd">${esc(h.head)}</div>` : ''}${h.big ? `<div class="bg">${h.from ? `<span>${h.from}</span><i aria-hidden="true">→</i><span class="vh">to</span>` : ''}<b>${h.big}</b>${h.unit ? `<em>${h.unit}</em>` : ''}</div>` : ''}${h.list ? `<ul>${h.list.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${h.text && !(full && h.runs) ? `<div class="tx">${esc(h.text)}</div>` : ''}`;
 
 function vReport(c) {
   const thisM = RP.monthOf(state.day.date); if (!rpAt) rpAt = { m: reportDue() || thisM, page: 'front', i: 0 };

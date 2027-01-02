@@ -3,7 +3,7 @@
 /* Everything comes from the long-term log. The rule throughout: two months are only compared on things that are the same in
    both (the same kind of scale with the same bowing, the same piece, the same string, the same shift). Anything else counts
    towards this month's figure but not towards the change. The old shape is drawn at this month's figure less the change.
-   help: { open(skey) -> which notes are open strings, note(skey, i) -> its name, name(skey), plan(date) -> minutes } */
+   help: { open(skey) -> which notes are open strings, name(skey), key(tonic), type(type) -> in words, plan(date) -> minutes } */
 const RP = (() => {
   const MARK_V = 36;   // runs from before this version were marked differently
   const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null, clamp01 = x => Math.max(0, Math.min(1, x)), cap = v => Math.min(50, Math.abs(v));
@@ -95,14 +95,13 @@ const RP = (() => {
     { let n = 0, best = null, a = null; days.forEach((x, i) => { if (i && dayNo(x.date) - dayNo(days[i - 1].date) === 1) n++; else { n = 1; a = x.date; } if (!best || n > best.n) best = { n, a, b: x.date }; }); if (best && best.n >= 4) add({ id: 'row', sort: 'work', label: 'Day after day', head: `${best.n} days in a row`, text: `${nice(best.a)} to ${nice(best.b)}.` }); }
     { const full = days.filter(x => x.plan && x.el >= x.plan * 0.95).length; if (full >= 3) add({ id: 'full', sort: 'work', label: 'The whole routine', head: times(full, 'full day'), text: 'Days when you did all the time you’d planned, or more.' }); }
     { const n = E.filter(e => e.kind === 'check').length; if (n >= 5) add({ id: 'checks', sort: 'work', label: 'Slow and careful', head: times(n, 'Check run'), text: 'One note at a time, until each was in tune.' }); }
-    /* the moments */
-    const { best, rise } = pickRuns(log, m), run = e => ({ t: e.t, skey: e.skey, score: e.score, dev: e.dev, day: e.day });
-    if (best && best.score >= 60) { const was = Math.max(-1, ...old.map(e => e.score)); add({ id: 'run', sort: 'moment', label: 'Run of the month', head: help.name(best.skey), big: best.score + '%', unit: best.grade === 'Fail' ? '' : best.grade, text: nice(best.day), gold: was >= 0 && best.score > was, runs: [run(best)] }); }
-    if (rise) add({ id: 'rise', sort: 'moment', label: dayNo(rise.to.day) - dayNo(rise.from.day) <= 7 ? 'A week’s work' : 'Ten days’ work', head: help.name(rise.from.skey), from: rise.from.score + '%', big: rise.to.score + '%', text: `From ${nice(rise.from.day)} to ${nice(rise.to.day)}.`, runs: [run(rise.from), run(rise.to)] });
-    { // a note that kept going wrong, and stopped
-      const S = {}; log.filter(e => (e.kind === 'run' || e.kind === 'check') && e.dev && monthOf(e.day) <= m).sort((a, b) => a.t - b.t).forEach(e => fingered(e, help).forEach(x => (S[e.skey + '~' + x.i] = S[e.skey + '~' + x.i] || []).push({ ok: Math.abs(x.v) <= 12, day: e.day }))); let top = null;
-      for (const [k, L] of Object.entries(S)) { let n = 0; while (n < L.length && L[L.length - 1 - n].ok) n++; const pre = L.slice(Math.max(0, L.length - n - 5), L.length - n), bad = pre.filter(x => !x.ok).length; if (n >= 5 && bad >= 3 && monthOf(L[L.length - n].day) === m && (!top || bad * 10 + n > top.bad * 10 + top.n)) top = { k, n, bad, of: pre.length, dots: [...pre, ...L.slice(L.length - n)].slice(0, 12).map(x => x.ok) }; }
-      if (top) { const [skey, i] = top.k.split('~'); add({ id: 'enemy', sort: 'moment', label: 'Old enemy beaten', head: help.note(skey, +i), dots: top.dots, text: `In ${help.name(skey)}. Out in ${top.bad} of ${top.of} runs, then in tune for the last ${top.n}.` }); }
+    /* the moments: what was true of whole weeks and months comes first, single runs last and few */
+    const inL = readings(E, help), lastM = readings(log.filter(e => monthOf(e.day) === shiftMonth(m, -1)), help);
+    { const c = C.filter(x => x.dir === 'up' && x.id !== 'time').sort((a, b) => b.by - a.by)[0]; if (c) add({ id: 'corner', sort: 'moment', label: 'Most improved', head: c.name, big: '+' + c.by, text: 'Over the whole month, and more than your usual ups and downs.' }); }
+    { // a key, from its first two days to its last two, on the same kinds of scale
+      const K = {}; runs.forEach(e => { const t = e.skey.split('|')[0]; (K[t] = K[t] || []).push({ g: kindOf(e), v: e.score, w: 1, d: e.day }); }); let top = null;
+      for (const [t, L] of Object.entries(K)) { const d = [...new Set(L.map(x => x.d))].sort(); if (d.length < 4) continue; const a = L.filter(x => d.indexOf(x.d) < 2), b = L.filter(x => d.indexOf(x.d) >= d.length - 2), ch = change(b, a, 3); if (!ch || ch.by < 4) continue; const to = level(b.filter(x => a.some(y => y.g === x.g))); if (!top || ch.by > top.by) top = { t, by: ch.by, to, n: d.length }; }
+      if (top) add({ id: 'key', sort: 'moment', label: 'Getting to know a key', head: help.key(top.t), from: Math.round(top.to - top.by) + '%', big: Math.round(top.to) + '%', text: `Your average mark in your first two days on it against your last two, over ${top.n} days.` });
     }
     { // a piece, its first days against its latest
       const P = {}; E.filter(e => e.kind === 'heard' && e.piece && e.n).forEach(e => { const k = e.of + ':' + e.piece.trim(), q = P[k] = P[k] || {}; (q[e.day] = q[e.day] || []).push(e); }); let top = null;
@@ -110,17 +109,25 @@ const RP = (() => {
       for (const [k, q] of Object.entries(P)) { const d = Object.keys(q).sort(); if (d.length < 6) continue; const a = miss(d.slice(0, 3).map(x => q[x])), b = miss(d.slice(-3).map(x => q[x])); if (a - b >= 1.5 && (!top || a - b > top.a - top.b)) top = { k, a, b }; }
       if (top) add({ id: 'piece', sort: 'moment', label: 'Cleaner and cleaner', head: top.k.slice(top.k.indexOf(':') + 1), from: Math.round(top.a) + '¢', big: Math.round(top.b) + '¢', text: 'How far held notes were from true, on average: your first three days on it this month against your last three.' });
     }
-    { // notes in a row within 10 cents
-      const longest = L => { let n = 0, b = { n: 0 }; L.forEach(e => { const o = help.open(e.skey) || []; e.dev.forEach((v, i) => { if (o[i]) return; n = v != null && Math.abs(v) <= 10 ? n + 1 : 0; if (n > b.n) b = { n, skey: e.skey, day: e.day }; }); }); return b; }, a = longest(runs), b = longest(old.sort((x, y) => x.t - y.t));
-      if (a.n >= 15) add({ id: 'streak', sort: 'moment', label: 'Longest streak', head: 'In-tune notes', big: String(a.n), unit: 'in a row', gold: b.n > 0 && a.n > b.n, text: `Fingered notes within 10¢, finishing in ${help.name(a.skey)}.${b.n && a.n > b.n ? ` Your old best was ${b.n}.` : ''}` });
+    { // the kind of scale that went best all month
+      const T = {}; runs.forEach(e => (T[e.skey.split('|')[1]] = T[e.skey.split('|')[1]] || []).push(e)); const L = Object.entries(T).filter(([, x]) => x.length >= 6).map(([t, x]) => ({ t, n: x.length, v: mean(x.map(e => e.score)), k: new Set(x.map(e => e.skey.split('|')[0])).size })).sort((a, b) => b.v - a.v);
+      if (L.length > 1 && L[0].v >= 60) add({ id: 'suit', sort: 'moment', label: 'Your strongest suit', head: help.type(L[0].t), big: Math.round(L[0].v) + '%', unit: 'on average', text: `Across ${times(L[0].n, 'run')}${L[0].k > 1 ? ` in ${L[0].k} keys` : ''}.` });
     }
+    { // every note heard
+      let n = 0, ok = 0; runs.forEach(e => fingered(e, help).forEach(x => { n++; if (Math.abs(x.v) <= 10) ok++; })); E.filter(e => e.kind === 'heard' && e.h && e.h.length).forEach(e => { n += e.n; ok += (e.h[0] || 0) + (e.h[1] || 0); });
+      if (ok >= 200) add({ id: 'notes', sort: 'moment', label: 'Note by note', head: 'Landed within 10¢', big: ok.toLocaleString('en-GB'), unit: 'notes', text: `Out of ${n.toLocaleString('en-GB')} measured in scales, pieces and études: ${Math.round(100 * ok / n)}%.` });
+    }
+    { const L = inL.shift, ok = L.filter(x => x.err <= 15).length; if (L.length >= 30 && ok / L.length >= 0.5) add({ id: 'shifts', sort: 'moment', label: 'Shifting', head: 'Landed within 15¢', big: Math.round(100 * ok / L.length) + '%', unit: 'of shifts', text: `${ok} of ${L.length} over ${times(new Set(L.map(x => x.d)).size, 'shifting day')}.` }); }
+    { const a = mean(inL.bow.map(x => x.secs)), b = mean(lastM.bow.map(x => x.secs)); if (inL.bow.length >= 20 && lastM.bow.length >= 20 && a - b >= 0.4) add({ id: 'bows', sort: 'moment', label: 'Longer bows', head: 'Your average long bow', from: b.toFixed(1) + ' s', big: a.toFixed(1) + ' s', text: `Last month against this one, over ${inL.bow.length} bows.` }); }
     { // firsts, since the app began keeping score
       const L = [], had = new Set(old.filter(e => e.grade === 'Distinction').map(e => e.skey.split('|')[1])), new1 = {}; runs.filter(e => e.grade === 'Distinction').forEach(e => { const t = e.skey.split('|')[1]; if (!had.has(t) && !new1[t]) { new1[t] = 1; L.push(`Distinction in ${help.name(e.skey)}`); } });
       const four = X => { const d = {}; X.filter(e => e.kind === 'bow' && e.secs >= 14.7).forEach(e => (d[e.day] = d[e.day] || new Set()).add(e.string)); return Object.values(d).some(s => s.size === 4); }; if (four(E) && !four(before)) L.push('A full 15-second bow on all four strings in one day');
       if (L.length) add({ id: 'firsts', sort: 'moment', label: L.length > 1 ? 'Firsts' : 'A first', list: L.slice(0, 3), text: '' });
     }
-    { const B = X => X.filter(e => e.kind === 'bow' && e.secs >= 14.7 && e.steady != null).reduce((a, e) => !a || e.steady > a.steady ? e : a, null), a = B(E), b = B(before); if (a && a.steady >= 70) add({ id: 'bow', sort: 'moment', label: 'Steadiest long bow', head: `${a.string} string, 15 seconds`, big: a.steady + '%', unit: 'steady', gold: !!b && a.steady > b.steady, text: nice(a.day) }); }
-    { const c = C.filter(x => x.dir === 'up' && x.id !== 'time').sort((a, b) => b.by - a.by)[0]; if (c) add({ id: 'corner', sort: 'moment', label: 'Most improved', head: c.name, big: '+' + c.by, text: 'More than your usual ups and downs, comparing like with like.' }); }
+    // the only two about a single run, for hearing yourself back
+    const { best, rise } = pickRuns(log, m), run = e => ({ t: e.t, skey: e.skey, score: e.score, dev: e.dev, day: e.day });
+    if (rise) add({ id: 'rise', sort: 'moment', label: 'Hear the difference', head: help.name(rise.from.skey), from: rise.from.score + '%', big: rise.to.score + '%', text: `From ${nice(rise.from.day)} to ${nice(rise.to.day)}.`, runs: [run(rise.from), run(rise.to)] });
+    if (best && best.score >= 60) { const was = Math.max(-1, ...old.map(e => e.score)); add({ id: 'run', sort: 'moment', label: 'One to listen back to', head: help.name(best.skey), big: best.score + '%', unit: best.grade === 'Fail' ? '' : best.grade, text: nice(best.day), gold: was >= 0 && best.score > was, runs: [run(best)] }); }
     return out;
   }
 

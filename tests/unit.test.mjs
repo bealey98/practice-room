@@ -234,7 +234,7 @@ test('the dotted rhythm says nothing when it can’t tell, and never the wrong w
 // ---- the monthly report ----
 {
   const RP = run('RP'), K = { C: [['major', 2, 29], ['arpMajor', 2, 13], ['harmonic', 2, 29], ['melodic', 2, 29]], G: 0, D: 0, A: 0 }, keys = {}; for (const t of Object.keys(K)) keys[t] = K.C.map(([ty, o, n]) => ({ skey: `${t}|${ty}|${o}|55`, n }));
-  const help = { open: () => [], note: (k, i) => 'note ' + i, name: k => k.split('|').slice(0, 2).join(' '), plan: d => new Date(d + 'T12:00').getDay() === 6 ? 62 : 140 }, rep = (x, m, o = {}) => RP.report(x.log, m, { history: x.history, live: null, upTo: RP.monthOf(m) + '-31', help, ...o }), C = (r, id) => r.corners.find(c => c.id === id);
+  const help = { open: () => [], key: t => t + ' key', type: t => t, name: k => k.split('|').slice(0, 2).join(' '), plan: d => new Date(d + 'T12:00').getDay() === 6 ? 62 : 140 }, rep = (x, m, o = {}) => RP.report(x.log, m, { history: x.history, live: null, upTo: RP.monthOf(m) + '-31', help, ...o }), C = (r, id) => r.corners.find(c => c.id === id);
   const good = practiceLog({ keys }), mar = rep(good, '2027-03');
   test('report: five corners, all scored, and real improvement gets an arrow', () => {
     assert.deepEqual([...mar.corners].map(c => c.name), ['Scales', 'Intonation', 'Bow control', 'Shifts', 'Consistency']); for (const c of mar.corners) assert.ok(c.now >= 0 && c.now <= 100, c.name + c.now);
@@ -262,7 +262,10 @@ test('the dotted rhythm says nothing when it can’t tell, and never the wrong w
   test('report: too little to go on gives no score, and the first month has nothing to compare with', () => { const r = rep({ log: good.log.filter(e => e.day === '2026-12-21').slice(0, 3), history: [] }, '2026-12'); assert.ok(r.corners.slice(0, 4).every(c => c.now == null || c.dir == null)); const e = rep({ log: [], history: [] }, '2027-01'); assert.ok(e.corners.every(c => c.now == null) && e.high.length === 0 && e.days === 0); });
   test('report: highlights are true ones', () => {
     const h = Object.fromEntries(mar.high.map(x => [x.id, x])); assert.equal(h.back.head, 'Tuesday 9 March'); assert.match(h.back.text, /On Thursday you were back/); assert.equal(h.stuck.head, 'Accolay concerto');
-    assert.equal(h.enemy.head, 'note 3'); const best = Math.max(...good.log.filter(e => e.kind === 'run' && e.day >= '2027-03').map(e => e.score)); assert.equal(h.run.big, best + '%'); assert.equal(!!h.run.gold, best > Math.max(...good.log.filter(e => e.kind === 'run' && e.day < '2027-03').map(e => e.score)));
+    const wall = [...mar.high].filter(x => x.sort === 'moment').slice(0, 3).map(x => x.id); assert.ok(!wall.some(x => ['run', 'rise', 'firsts'].includes(x)), 'whole weeks and months first: ' + wall); assert.ok([...mar.high].filter(x => x.runs).length <= 2);
+    assert.ok(h.key && +h.key.big.slice(0, -1) - +h.key.from.slice(0, -1) >= 3, JSON.stringify(h.key)); const ty = {}; good.log.filter(e => e.kind === 'run' && e.day >= '2027-03').forEach(e => (ty[e.skey.split('|')[1]] = ty[e.skey.split('|')[1]] || []).push(e.score)); const av = Object.fromEntries(Object.entries(ty).map(([k, v]) => [k, v.reduce((p, q) => p + q) / v.length])); assert.equal(av[h.suit.head], Math.max(...Object.values(av)));
+    { const d = good.log.filter(e => e.kind === 'run' && e.day >= '2027-03').flatMap(e => e.dev), ok = d.filter(v => Math.abs(v) <= 10).length; assert.equal(h.notes.big, ok.toLocaleString('en-GB')); }
+    const best = Math.max(...good.log.filter(e => e.kind === 'run' && e.day >= '2027-03').map(e => e.score)); assert.equal(h.run.big, best + '%'); assert.equal(!!h.run.gold, best > Math.max(...good.log.filter(e => e.kind === 'run' && e.day < '2027-03').map(e => e.score)));
     const total = good.history.reduce((a, d) => a + d.steps.reduce((b, s) => b + s.el, 0), 0) / 3600, mile = +h.mile.head.split(' ')[0]; assert.ok(mile <= total && mile > total - mar.mins / 60);
     assert.ok(h.rise && +h.rise.big.slice(0, -1) - +h.rise.from.slice(0, -1) >= 10); assert.ok(mar.high.every(x => x.label && !/undefined|NaN|null/.test([x.head, x.text, x.big, x.list].join())));
   });
