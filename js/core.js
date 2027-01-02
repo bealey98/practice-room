@@ -1,6 +1,6 @@
 /* Practice Room: Small helpers, icons, and the fixed data the app is built from. */
 'use strict';
-const VERSION = 56;   // set by tools/release.mjs
+const VERSION = 57;   // set by tools/release.mjs
 const S = window.Scales, A = window.Audio2;
 const $ = (q, el = document) => el.querySelector(q);
 const $$ = (q, el = document) => [...el.querySelectorAll(q)];
@@ -12,6 +12,7 @@ const uid = () => Math.random().toString(36).slice(2, 9);
 
 /* ================= icons ================= */
 const I = {
+  report: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3l9 6.6-3.4 10.6H6.4L3 9.6z"/><path d="M12 8l4.4 3.2-2 5H9.2l-1.4-5z"/></svg>',
   menu: '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>',
   back: '<svg class="i" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>',
   up: '<svg class="i" viewBox="0 0 24 24" style="width:16px;height:16px"><path d="M6 15l6-6 6 6"/></svg>',

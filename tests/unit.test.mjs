@@ -4,7 +4,8 @@ const ctx = vm.createContext({ console, Math, module: undefined }); ctx.window =
 const load = f => vm.runInContext(fs.readFileSync(new URL('../js/' + f, import.meta.url), 'utf8'), ctx, { filename: f });
 vm.runInContext('var Audio2 = { Mic: { thresh: 0.006 } }', ctx);
 ['scales.js', 'routines.js', 'core.js'].forEach(load);
-vm.runInContext('var state = { settings: {} };', ctx); load('score.js'); load('fingers.js'); load('shift.js');
+vm.runInContext('var state = { settings: {} };', ctx); load('score.js'); load('fingers.js'); load('shift.js'); load('report-data.js');
+import { practiceLog } from './fixtures/practice-log.mjs';
 const run = code => vm.runInContext(code, ctx);
 
 test('every preset adds up to its length, and the main piece is never squeezed out', () => {
@@ -229,3 +230,41 @@ test('the dotted rhythm says nothing when it can’t tell, and never the wrong w
   const R = FW.scoreSet(fr, 2, { ...FW.DEF }, 60); assert.ok(R.ratio == null && R.why === 'lost', JSON.stringify(R)); assert.match(FW.verdict({ ...R, metro: true }, [], FW.DEF, {}).tips[0].how, /couldn’t follow the pattern/);
   const good = FW.verdict({ ...dotted({ click: 60 }), metro: true }, [], FW.DEF, {}); assert.ok(good.chips.find(c => c.label === 'Ratio').cls === 'ok' && good.chips.find(c => c.label === 'Rhythm').cls === 'ok' && !good.tips.some(t => /rhythm|short–long/i.test(t.head)), JSON.stringify(good));
 });
+
+// ---- the monthly report ----
+{
+  const RP = run('RP'), K = { C: [['major', 2, 29], ['arpMajor', 2, 13], ['harmonic', 2, 29], ['melodic', 2, 29]], G: 0, D: 0, A: 0 }, keys = {}; for (const t of Object.keys(K)) keys[t] = K.C.map(([ty, o, n]) => ({ skey: `${t}|${ty}|${o}|55`, n }));
+  const help = { open: () => [], note: (k, i) => 'note ' + i, name: k => k.split('|').slice(0, 2).join(' '), plan: d => new Date(d + 'T12:00').getDay() === 6 ? 62 : 140 }, rep = (x, m, o = {}) => RP.report(x.log, m, { history: x.history, live: null, upTo: RP.monthOf(m) + '-31', help, ...o }), C = (r, id) => r.corners.find(c => c.id === id);
+  const good = practiceLog({ keys }), mar = rep(good, '2027-03');
+  test('report: five corners, all scored, and real improvement gets an arrow', () => {
+    assert.deepEqual([...mar.corners].map(c => c.name), ['Scales', 'Intonation', 'Bow control', 'Shifts', 'Consistency']); for (const c of mar.corners) assert.ok(c.now >= 0 && c.now <= 100, c.name + c.now);
+    for (const id of ['scales', 'tune', 'shift']) assert.equal(C(mar, id).dir, 'up', JSON.stringify(C(mar, id))); assert.equal(C(mar, 'time').dir, 'same'); assert.ok(!mar.rough);
+    const t = C(mar, 'tune'); assert.deepEqual([...t.parts].map(p => p.name), ['Scales', 'Pieces', 'Études']);
+  });
+  test('report: a rough month is called one, without an up arrow in sight', () => { const r = rep(practiceLog({ keys, rough: true }), '2027-03'); assert.ok(r.rough, JSON.stringify(r.corners)); assert.ok(C(r, 'time').now > 80); assert.ok(r.high.filter(h => h.sort === 'work').length >= 3); });
+  test('report: Consistency is time alone, every day counts, and a long day can’t cover for a missed one', () => {
+    const day = (date, min) => ({ t: Date.parse(date + 'T10:00Z'), day: date, v: 57, kind: 'day', steps: [{ name: 'All', min: 140, el: min * 60, done: true }] }), c = L => RP.consistency(RP.daysOf(L, [], null), '2027-02', '2027-02-28', { plan: () => 140 });
+    const all = n => Array.from({ length: n }, (_, i) => day('2027-02-' + String(i + 1).padStart(2, '0'), 140)); assert.equal(Math.round(c(all(28))), 100); assert.equal(Math.round(c(all(14))), 50); assert.equal(Math.round(c(all(28).map((x, i) => i % 2 ? x : day(x.day, 280)))), 100);
+    assert.equal(Math.round(c([...all(14).slice(1), day('2027-02-01', 1000)])), 50); assert.equal(Math.round(c(all(28).map(x => day(x.day, 70)))), 50);
+  });
+  test('report: only like is compared with like', () => {
+    const swap = (x, f) => ({ ...x, log: x.log.map(f) });
+    // a new bowing, a different octave and another piece: figures for the month, but nothing to compare
+    const a = rep(swap(good, e => e.day >= '2027-03' && e.kind === 'run' ? { ...e, bow: 'Slurred' } : e.day >= '2027-03' && e.kind === 'heard' ? { ...e, piece: 'Another' } : e), '2027-03'); assert.ok(C(a, 'scales').now > 0 && C(a, 'scales').dir == null && C(a, 'scales').old == null); assert.equal(C(a, 'tune').dir, null);
+    // a piece with no name could be anything
+    const b = rep(swap(good, e => e.kind === 'heard' ? { ...e, piece: null } : e), '2027-03'); assert.deepEqual([...C(b, 'tune').parts].map(p => p.compared), [true, false, false]);
+    // easier scales played more often must not look like progress
+    const mk = (m, type, n, score) => Array.from({ length: n }, (_, i) => ({ t: i, day: `2027-${m}-${String(i % 20 + 1).padStart(2, '0')}`, v: 57, kind: 'run', skey: `C|${type}|2|55`, bow: null, score: score + i % 3 - 1, grade: 'Pass', dev: [5, 5] })), d = rep({ log: [...mk('02', 'major', 5, 90), ...mk('02', 'arpDim7', 20, 50), ...mk('03', 'major', 20, 90), ...mk('03', 'arpDim7', 5, 50)], history: [] }, '2027-03');
+    assert.ok(C(d, 'scales').now >= 81 && C(d, 'scales').by === 0 && C(d, 'scales').dir === 'same', JSON.stringify(C(d, 'scales')));
+    // runs marked the old way are left out
+    assert.equal(rep(swap(good, e => e.kind === 'run' && e.day < '2027-03' ? { ...e, v: 35 } : e), '2027-03').corners[0].dir, null);
+  });
+  test('report: too little to go on gives no score, and the first month has nothing to compare with', () => { const r = rep({ log: good.log.filter(e => e.day === '2026-12-21').slice(0, 3), history: [] }, '2026-12'); assert.ok(r.corners.slice(0, 4).every(c => c.now == null || c.dir == null)); const e = rep({ log: [], history: [] }, '2027-01'); assert.ok(e.corners.every(c => c.now == null) && e.high.length === 0 && e.days === 0); });
+  test('report: highlights are true ones', () => {
+    const h = Object.fromEntries(mar.high.map(x => [x.id, x])); assert.equal(h.back.head, 'Tuesday 9 March'); assert.match(h.back.text, /On Thursday you were back/); assert.equal(h.stuck.head, 'Accolay concerto');
+    assert.equal(h.enemy.head, 'note 3'); const best = Math.max(...good.log.filter(e => e.kind === 'run' && e.day >= '2027-03').map(e => e.score)); assert.equal(h.run.big, best + '%'); assert.equal(!!h.run.gold, best > Math.max(...good.log.filter(e => e.kind === 'run' && e.day < '2027-03').map(e => e.score)));
+    const total = good.history.reduce((a, d) => a + d.steps.reduce((b, s) => b + s.el, 0), 0) / 3600, mile = +h.mile.head.split(' ')[0]; assert.ok(mile <= total && mile > total - mar.mins / 60);
+    assert.ok(h.rise && +h.rise.big.slice(0, -1) - +h.rise.from.slice(0, -1) >= 10); assert.ok(mar.high.every(x => x.label && !/undefined|NaN|null/.test([x.head, x.text, x.big, x.list].join())));
+  });
+  test('report: recordings kept for past months are the ones the highlights use', () => { const p = RP.pickRuns(good.log, '2027-03'), h = mar.high; assert.equal(p.best.t, h.find(x => x.id === 'run').runs[0].t); assert.equal(p.rise.to.t, h.find(x => x.id === 'rise').runs[1].t); });
+}

@@ -24,8 +24,8 @@ function toast(msg, act) {
 }
 // put time back on the current section (after an automatic pause that shouldn't have counted against you)
 function countBack(secs) { const st = curStep(); if (!st || secs <= 0) return; prog(st.id).el += secs; save(); tickTop(); toast(`Added ${fmt(secs)} to ${st.name}`); }
-const ROUTES = ['practice', 'tuner', 'drone', 'metro', 'trace', 'scales', 'settings', 'edit', 'sessions', 'record', 'shifts'];
-const TOOL_TITLES = { tuner: 'Tuner', drone: 'Drone', metro: 'Metronome', trace: 'Intonation trace', scales: 'Scales', settings: 'Settings', edit: 'Edit session', sessions: 'Sessions', record: 'Recordings', shifts: 'My shifts' };
+const ROUTES = ['practice', 'tuner', 'drone', 'metro', 'trace', 'scales', 'settings', 'edit', 'sessions', 'record', 'shifts', 'report'];
+const TOOL_TITLES = { tuner: 'Tuner', drone: 'Drone', metro: 'Metronome', trace: 'Intonation trace', scales: 'Scales', settings: 'Settings', edit: 'Edit session', sessions: 'Sessions', record: 'Recordings', shifts: 'My shifts', report: 'Progress' };
 let route = 'practice';
 function go(r) { if (!ROUTES.includes(r)) r = 'practice'; if (location.hash !== '#' + r) history.replaceState(null, '', '#' + r); route = r; A.stopNotes(); closeMenu(); render(); }
 window.addEventListener('hashchange', () => go(location.hash.slice(1)));
@@ -44,7 +44,7 @@ function render() {
     else if (state.day.finished || !state.steps.length) vFinished(c);
     else vPractice(c);
     fitScreen();
-  } else ({ tuner: vTunerTool, drone: vDroneTool, metro: vMetroTool, trace: vTraceTool, scales: vScalesTool, settings: vSettings, edit: vEdit, sessions: vSessions, record: vRecord, shifts: vShifts })[route](c);
+  } else ({ tuner: vTunerTool, drone: vDroneTool, metro: vMetroTool, trace: vTraceTool, scales: vScalesTool, settings: vSettings, edit: vEdit, sessions: vSessions, record: vRecord, shifts: vShifts, report: vReport })[route](c);
 }
 
 /* ================= full screen (hides the browser's toolbar) ================= */
@@ -148,14 +148,14 @@ function openMenu() {
       ${state.steps.some(x => x.kind === 'scales' && x.split) ? `<div ${rowS}><span class="muted">Core scales today</span><div class="seg-ctl" id="mn-ab">${['A', 'B'].map(v => `<button data-v="${v}" ${sel((state.day.coreAB || 'A') === v)}>Day ${v}</button>`).join('')}</div></div>` : ''}
     </div></details>
     <h4>Tools</h4>
-    <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="settings">${I.gear}Settings</button></div>
+    <div class="tools">${['tuner', 'drone', 'metro', 'trace', 'scales'].map(r => `<button data-r="${r}">${I[r]}${r === 'trace' ? 'Trace' : TOOL_TITLES[r]}</button>`).join('')}<button data-r="report">${I.report}Progress</button><button data-r="settings">${I.gear}Settings</button></div>
   </div>`;
   $('#dw-x').onclick = closeMenu; $('#mn-times').onclick = () => openTimes();
   if (going) { $('#dw-tm').onclick = () => { state.day.running ? pauseTimer() : startTimer(); tickTop(); }; $('#dw-next').onclick = () => { closeMenu(); openNextSheet(); }; tickTop(); }
   const reopen = () => { dwOpts = standOn(); openMenu(); };
   $('.dw-opts', m).ontoggle = e => { if (!m.hidden && e.target.isConnected) dwOpts = standOn() && e.target.open; };
   m.onclick = e => { if (e.target === m) closeMenu(); };
-  $$('[data-r]', m).forEach(b => b.onclick = () => go(b.dataset.r));
+  $$('[data-r]', m).forEach(b => b.onclick = () => { if (b.dataset.r === 'report') rpAt = null; go(b.dataset.r); });
   $$('.mlist li', m).forEach(li => li.onclick = () => jumpTo(+li.dataset.i));
   $$('[data-et]', m).forEach(b => b.onclick = e => { e.stopPropagation(); openTimes(0, +b.dataset.et); });
   const svB = $('#mn-sv', m); if (svB) svB.onclick = e => { const b = e.target.closest('button'); if (!b) return; stopStepAudio(); state.day.svPat = b.dataset.v; state.day.svSc = null; save(); if (curStep() && curStep().kind === 'scalevar') go('practice'); reopen(); };
@@ -170,7 +170,7 @@ function closeMenu() { $('#menu').hidden = true; dwOpts = false; }
 function vTune(c) {
   c.innerHTML = `<div class="hero"><div><div id="tune"></div>
     ${state.sessions.length > 1 ? `<div class="row small" style="justify-content:center;margin-top:14px"><span class="muted">Today</span>${sessPick('tu-sess')}<span class="muted">${fmtMin(state.steps.reduce((a, s) => a + s.min, 0))}</span></div>` : ''}
-    <div class="row" style="justify-content:center;margin-top:18px"><button class="ghost" id="tu-skip">Skip</button><button class="primary" id="tu-go" style="min-height:56px;padding:0 28px;font-size:18px">Start routine ›</button></div></div></div>`;
+    <div class="row" style="justify-content:center;margin-top:18px"><button class="ghost" id="tu-skip">Skip</button><button class="primary" id="tu-go" style="min-height:56px;padding:0 28px;font-size:18px">Start routine ›</button></div>${reportButton()}</div></div>`; bindReport(c);
   mountTuner($('#tune'));
   const startR = () => { refTone(null); state.day.tuned = true; state.day.idx = 0; startTimer(); save(); go('practice'); };
   bindSessPick('tu-sess', c);
@@ -183,6 +183,6 @@ function vFinished(c) {
   c.innerHTML = `<div class="hero"><div><div class="muted">${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
     <h1 style="font-size:clamp(34px,5vw,56px);margin:6px 0">Routine complete</h1>
     <p class="muted">${fmt(used)} practised · ${fmtMin(plan)} planned</p>
-    <div class="row" style="justify-content:center;margin-top:14px"><button id="fin-menu">Go back to a section</button><button id="fin-times">Correct the times</button></div></div></div>`;
-  $('#fin-menu').onclick = openMenu; $('#fin-times').onclick = () => openTimes();
+    ${reportButton()}<div class="row" style="justify-content:center;margin-top:14px"><button id="fin-menu">Go back to a section</button><button id="fin-times">Correct the times</button></div></div></div>`;
+  bindReport(c); $('#fin-menu').onclick = openMenu; $('#fin-times').onclick = () => openTimes();
 }

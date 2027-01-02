@@ -150,7 +150,7 @@ function mountScalesStep(el, ctx, st) {
     // firstLand: the first landing on each note this run, kept even if you go back and land it again (it's what's recorded)
     let firstLand = [], marks = fresh(), p = 0, arr = null, streak = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null, heldT = null;
     liveKeep = 300;
-    run = { els, raf: 0, t0: A.getCtx().currentTime, clip: cfg.kind === 'check' ? runClip() : null };
+    run = { els, raf: 0, t0: A.getCtx().currentTime, clip: cfg.kind === 'check' ? runClip('check') : null };
     el.classList.add('running'); traceHush = false; paGuide = null;   // these are for listening and adjusting: the trace stays fully on
     els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
     setGo(true);
@@ -264,7 +264,7 @@ function mountScalesStep(el, ctx, st) {
     const { info, J } = tuning(), lf = LF();
     const T = D.notes.map(n => targetOf(n.midi, info, J));
     liveKeep = 300;
-    run = { els: noteEls(), marks: [], raf: 0, clip: runClip() };
+    run = { els: noteEls(), marks: [], raf: 0, clip: runClip('run') };
     run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; });
     el.classList.add('running'); traceHush = lf;
     const pcol = colors();

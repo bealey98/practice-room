@@ -14,7 +14,7 @@ Plain scripts, loaded in the order listed in `index.html`; there is no build ste
 | `shell`, `times`, `practice`, `screens`, `settings`, `boot` | Navigation, the practice screen, sessions and tool screens, settings, start-up |
 | `audio` | Drone, metronome, microphone and pitch detection |
 | `scales`, `scale-items`, `score`, `spots`, `scales-view` | Notes, fingerings and notation; today's list; scoring; trouble spots; the scales step |
-| `warmup`, `listen`, `tone`, `fingers` + `fingers-view`, `shift` + `shift-view`, `sight-pieces` + `sight-view`, `pieces`, `tools`, `trace` | The other sections and panels |
+| `warmup`, `listen`, `report-data`, `report-view`, `tone`, `fingers` + `fingers-view`, `shift` + `shift-view`, `sight-pieces` + `sight-view`, `pieces`, `tools`, `trace` | The other sections and panels |
 | `routines` | Preset routines by level and length |
 | `log`, `clips` | The long-term practice log, and recordings used to test the listening (both on the device only) |
 | `updates` | Moving between versions |
@@ -26,4 +26,4 @@ Plain scripts, loaded in the order listed in `index.html`; there is no build ste
 
 To adjust the marking, export the marking data from the app (Settings, Recordings) and run `node tools/remark.mjs file.json`: it marks every saved run again and shows which grades would change.
 
-Warm-up figures: animated in Blender with the MakeHuman body (CC0); `tools/figures` has the script that makes them. Cello samples: VSCO 2 Community Edition (CC0). Notation: abcjs (MIT).
+The monthly report is worked out in `report-data.js` from the long-term log (nothing is stored but which reports have been opened), and only compares like with like. Warm-up figures: animated in Blender with the MakeHuman body (CC0); `tools/figures` has the script that makes them. Cello samples: VSCO 2 Community Edition (CC0). Notation: abcjs (MIT).

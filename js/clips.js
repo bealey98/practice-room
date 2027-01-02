@@ -22,10 +22,10 @@ const TAKES = [
   { id: 'mute', name: 'Practice mute', how: 'If you use a heavy mute: one octave of D major with it on. Otherwise skip this.' }
 ];
 // start recording the microphone; returns { save(meta), drop() }, or null if this browser can't
-function startClip() {
+function startClip(bits = 160000) {
   if (!A.Mic.stream || !window.MediaRecorder) return null;
   const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported(t));
-  let mr; try { mr = new MediaRecorder(A.Mic.stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 160000 }); } catch (e) { return null; }
+  let mr; try { mr = new MediaRecorder(A.Mic.stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: bits }); } catch (e) { return null; }
   const chunks = [], frames = [], t0 = A.getCtx().currentTime; let over = false;
   mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
   // what the detector reported, before anything downstream filters it
@@ -44,7 +44,13 @@ function startClip() {
     }
   };
 }
-const runClip = () => state.settings.keepClips ? startClip() : null;
+// every scale run is kept if that's switched on; otherwise timed runs are recorded for the report's "Play it back", and all
+// but a few thrown away (see tidyRunClips)
+function runClip(kind) {
+  if (state.settings.keepClips) return startClip(); if (kind !== 'run' || state.settings.playBack === false) return null;
+  const c = startClip(96000); if (!c) return null; const day = state.day.date;
+  return { t0: c.t0, drop: () => c.drop(), async save(meta) { const n = meta.result ? meta.result.notes : []; if (!n.length || n.filter(x => x.on != null).length < n.length * 0.75) { c.drop(); return null; } const r = await c.save({ ...meta, auto: true, day }); await tidyRunClips().catch(() => {}); return r; } };
+}
 async function pruneClips() {
   const all = await dbAll('clips'); let total = all.reduce((a, c) => a + c.size, 0);
   for (const c of all.filter(x => !x.meta.take)) { if (total <= CLIP_CAP) break; await dbDo('clips', 'readwrite', s => s.delete(c.id)); total -= c.size; }
@@ -87,19 +93,21 @@ function vRecord(c) {
   const load = async () => { try { clips = await dbAll('clips'); } catch (e) { clips = []; } try { nTraces = await traceDo('readonly', s => s.count()); } catch (e) {} draw(); };
   const draw = () => {
     if (!c.isConnected || route !== 'record') return;
-    const have = Object.fromEntries(clips.filter(x => x.meta.take).map(x => [x.meta.take, x])), runs = clips.filter(x => !x.meta.take), parts = clipParts(clips);
+    const have = Object.fromEntries(clips.filter(x => x.meta.take).map(x => [x.meta.take, x])), runs = clips.filter(x => !x.meta.take && !x.meta.auto), autos = clips.length - runs.length - clips.filter(x => x.meta.take).length, parts = clipParts(clips);
     if (open == null) { const nx = TAKES.find(t => !have[t.id]); open = nx ? nx.id : ''; }
     c.innerHTML = `<div style="max-width:820px;width:100%;margin:0 auto;display:grid;gap:14px">
       <p class="muted" style="margin:0">Short recordings of real playing, so the listening can be tested on a violin rather than on guesses. Play each card the way it asks: knowing what you did is what makes them useful. They stay on this device until you export them.</p>
       <ol class="takes">${TAKES.map((t, i) => { const h = have[t.id], on = open === t.id; return `<li class="panel ${on ? 'open' : ''}"><div class="row"><span class="n ${h ? 'ok' : ''}" aria-hidden="true">${h ? '✓' : i + 1}</span><button class="lk grow" data-open="${t.id}" aria-expanded="${on}">${t.name}${h ? `<span class="muted small"> · ${fmt(h.secs)}</span>` : ''}</button>${h ? `<button class="ghost small" data-play="${h.id}">Play</button>` : ''}</div>
         ${on ? `<p>${t.how}</p><div class="row"><button class="${cur ? 'on' : 'primary'}" id="rc-go">${cur ? 'Stop and keep' : h ? 'Record again' : 'Record'}</button>${cur ? '<button class="ghost" id="rc-x">Cancel</button><span id="rc-t" class="muted"></span>' : ''}</div>` : ''}</li>`; }).join('')}</ol>
       <div class="panel"><div class="row"><span class="grow">Keep recordings of my scale runs<div class="muted small">Adds the sound of each Check run and timed run, up to ${mb(CLIP_CAP)} in all; the oldest go first.</div></span><div class="seg-ctl" id="rc-keep"><button data-v="1" ${sel(state.settings.keepClips)}>On</button><button data-v="0" ${sel(!state.settings.keepClips)}>Off</button></div></div></div>
+      <div class="panel"><div class="row"><span class="grow">Play back my best runs in the report<div class="muted small">Records timed scale runs, and keeps only the first and best of each scale this month${autos ? ` (${autos} now)` : ''}. Past months keep three at most.</div></span><div class="seg-ctl" id="rc-auto"><button data-v="1" ${sel(state.settings.playBack !== false)}>On</button><button data-v="0" ${sel(state.settings.playBack === false)}>Off</button></div></div></div>
       <div class="panel"><div class="row"><span class="grow">Marking data<div class="muted small">The pitch readings and marks of every scale run (numbers, not sound), always kept on this device${nTraces ? `: ${nTraces} run${nTraces > 1 ? 's' : ''} so far` : ''}. Export it to help set the grades.</div></span><button id="rc-mark">Export</button></div></div>
       <div class="panel"><div class="row"><span class="grow">${clips.length ? `${clips.length} recording${clips.length > 1 ? 's' : ''} · ${mb(clips.reduce((a, x) => a + x.size, 0))}${runs.length ? ` <span class="muted small">(${runs.length} scale run${runs.length > 1 ? 's' : ''})</span>` : ''}` : 'No recordings yet'}</span>
         ${parts.map((p, i) => `<button data-part="${i}">${parts.length > 1 ? `Export part ${i + 1}` : 'Export'}</button>`).join('')}${clips.length ? '<button class="ghost" id="rc-del">Delete all</button>' : ''}</div></div></div>`;
     $$('[data-open]', c).forEach(b => b.onclick = () => { if (cur) return; open = open === b.dataset.open ? '' : b.dataset.open; draw(); });
     $$('[data-play]', c).forEach(b => b.onclick = () => { const was = player && player.dataset.id === b.dataset.play; stopPlay(); if (was) return; player = new Audio(URL.createObjectURL(clips.find(x => x.id === +b.dataset.play).blob)); player.dataset.id = b.dataset.play; player.play().catch(() => toast('Playback failed')); });
     $('#rc-keep', c).onclick = e => { const b = e.target.closest('button'); if (!b) return; state.settings.keepClips = b.dataset.v === '1'; if (state.settings.keepClips) keepStorage(); save(); draw(); };
+    $('#rc-auto', c).onclick = e => { const b = e.target.closest('button'); if (!b) return; state.settings.playBack = b.dataset.v === '1'; save(); draw(); };
     $$('[data-part]', c).forEach(b => b.onclick = () => exportClips(parts[+b.dataset.part], `practice-room-recordings-${dayKey()}${parts.length > 1 ? '-' + (+b.dataset.part + 1) : ''}.zip`));
     $('#rc-mark', c).onclick = async () => download(new Blob([JSON.stringify(await markingData())], { type: 'application/json' }), `practice-room-marking-${dayKey()}.json`);
     const del = $('#rc-del', c); if (del) del.onclick = async () => { if (!twoTap('clips', 'Tap again to delete every recording')) return; await dbDo('clips', 'readwrite', s => s.clear()).catch(() => {}); open = null; load(); };
