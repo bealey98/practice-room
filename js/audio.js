@@ -313,7 +313,7 @@
   const Mic = {
     stream: null, src: null, analyser: null, hf: null, buf: null, hbuf: null, listeners: new Set(), running: false, _raf: 0,
     recorder: null, chunks: [], lastPitch: null,
-    aec: false, gate: true, expect: null, _stable: null, _hist: [], thresh: 0.006, floor: null, _nBuf: [], _nT: 0,
+    aec: false, gate: true, expect: null, also: null, _stable: null, _hist: [], thresh: 0.006, floor: null, _nBuf: [], _nT: 0,
     // how long after a click is scheduled it reaches the analyser (output + input latency); learnt from the clicks themselves
     lags: [], clickLag: null, _hfHist: [],
     async restart(aec) { this.aec = !!aec; if (this.running) { this.stop(); await this.start(); } },
@@ -417,7 +417,9 @@
           if (r.sub && r.sub.clarity > 0.8) {
             const low = midi - 12, near = m => m != null && (Array.isArray(m) ? m.some(x => Math.abs(low - x) < 0.7) : Math.abs(low - m) < 0.7);
             // the play-along knows the notes due now and next: an octave above one of them is the detector, not the player
-            let fold = near(this.expect) && r.sub.ratio < 1;
+            // also: notes that may well be sounding though they aren't due (the one just passed, the open strings). A little
+            // stricter, since the octave above could be meant
+            let fold = near(this.expect) && r.sub.ratio < 1 || near(this.also) && r.sub.ratio < 0.5;
             // a note that flips up an octave mid-note for a moment is the detector too; a real leap up an octave
             // that lasts more than 0.15 s is let through
             if (!fold && near(this._stable) && r.sub.ratio < 0.3) { this._upSince = this._upSince || now; fold = now - this._upSince < 0.15; }

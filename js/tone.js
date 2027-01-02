@@ -39,7 +39,7 @@ function mountTone(el, st) {
     const v = c.vals.sort((a, b) => a - b); c.got.push(v[Math.floor(v.length * (c.k ? 0.9 : 0.5))]);
     if (!c.k) { Object.assign(c, { k: 1, from: now, held: 0, vals: [] }); return; }
     const [soft, loud] = c.got; calib = null;
-    if (loud - soft > 6) { s.toneRange = { lo: soft - 3, hi: loud }; toast(`Range set: ${Math.round(loud - soft)} dB from softest to loudest`); }
+    if (loud - soft > 6) { s.toneRange = { lo: soft - 3, hi: loud, si: curStr }; toast(`Range set: ${Math.round(loud - soft)} dB from softest to loudest`); }
     else toast('Those two were about the same loudness. Try again with more difference.');
     save(); draw();
   };
@@ -86,7 +86,7 @@ function mountTone(el, st) {
       ${live ? `<div class="row" style="margin-top:6px">${L ? '' : `<span class="muted small">One bow =</span><div class="seg-ctl" id="tn-beats">${[4, 6, 8, 12].map(v => `<button data-v="${v}" ${sel(s.toneBeats === v)}>${v}</button>`).join('')}</div><span class="muted small">beats at ${bpm()} bpm (${bowDur().toFixed(1)} s)</span>`}
         <span class="grow"></span><span id="tn-score" class="tn-last"></span><button class="ghost" id="tn-cal-b">${calib ? 'Cancel' : s.toneRange ? 'Clear range' : 'Set range'}</button></div>
         <div id="tn-mic"></div>
-        <div class="muted small help">${s.toneRange ? 'Scale fixed from your softest and loudest notes.' : s.toneAuto != null ? 'The scale is set by your loudest recent playing and stays put during each bow. For a completely fixed scale, tap Set range.' : 'The first bow sets the scale; after that it stays put during each bow. For a fixed scale, tap Set range.'} ${L ? 'Each bow is measured from when the sound starts until it stops.' : 'Leave a short break between bows so the end of one isn’t counted in the next. With the metronome on, each bow starts on the beat and is followed by one beat’s rest.'}</div>`
+        <div class="muted small help">${s.toneRange ? 'Scale set from your softest and loudest notes, and evened out between the strings.' : s.toneAuto != null ? 'The scale is set by your loudest recent playing and stays put during each bow. For a completely fixed scale, tap Set range.' : 'The first bow sets the scale; after that it stays put during each bow. For a fixed scale, tap Set range.'} ${L ? 'Each bow is measured from when the sound starts until it stops.' : 'Leave a short break between bows so the end of one isn’t counted in the next. With the metronome on, each bow starts on the beat and is followed by one beat’s rest.'}</div>`
       : L ? '' : `<div style="font-size:20px;font-weight:600;letter-spacing:.02em">${esc(t.shape)}</div><p class="muted" style="margin:6px 0 0">${esc(t.how)} Both down-bow and up-bow, about a minute per string.</p>`}`;
     $('#tn-mode', el).onclick = e => { const b = e.target.closest('button'); if (!b) return; dy.toneMode = b.dataset.v; save(); reset(); draw(); };
     if (!L) {
@@ -131,7 +131,11 @@ function mountTone(el, st) {
     if (ev.midi != null) {
       recentM.push(ev.midi); if (recentM.length > 30) recentM.shift();
       if (recentM.length >= 10) { const r = recentM.slice().sort((a, b) => a - b), si = stringOf(r[r.length >> 1]); if (si != null) curStr = si; }
-      if (bow && bow.midis) bow.midis.push(ev.midi);
+      if (bow && bow.midis) {
+        bow.midis.push(ev.midi);
+        // a bow begins on the last string's scale; once it's clear which string this one is, it moves to that string's own
+        if (bow.midis.length === 12) { const q = bow.midis.slice().sort((a, b) => a - b), si = stringOf(q[6]); if (si != null) { curStr = si; bow.range = rangeNow(); } }
+      }
     }
     const v = vOf(lvl), sounding = v >= 0.04;
     const t = ev.t, dur = bowDur();
@@ -141,7 +145,7 @@ function mountTone(el, st) {
       if (!sounding) { quietSince = quietSince || now; if (bow && now - quietSince > 300) { finishLong(); bow = null; rest = { since: now, quiet: true }; } }
       else {
         quietSince = 0;
-        if (!bow && (!rest || now - rest.since > 600)) { bow = { start: t, pts: [], range: rangeNow(), midis: [] }; rest = null; }
+        if (!bow && (!rest || now - rest.since > 600)) { bow = { start: t, pts: [], range: rangeNow(), midis: [] }; rest = null; recentM.length = 0; }
         if (bow && curStr != null && curStr !== dy.longBows.i) { dy.longBows.i = curStr; lastStrDraw = 0; }
       }
       if (bow) { const x = (t - bow.start) / dur; if (x <= 1) bow.pts.push({ x, db: lvl }); else { finishLong(); bow = null; rest = { since: now, quiet: false }; } }
@@ -187,8 +191,14 @@ function mountTone(el, st) {
   // room reads as zero rather than a sliver of sound, and the scale never spans less than 12 dB
   function noiseLo() { const f = A.Mic.floor; return f ? 20 * Math.log10(f + 1e-9) + 6 : -90; }
   function lift(r) { if (!r) return r; const lo = Math.min(Math.max(r.lo, noiseLo()), r.hi - 12); return { lo, hi: r.hi }; }
+  // A set range was measured on one string, and the others naturally sound louder or quieter at the mic (the A is often
+  // the strongest), so it's moved by how much this string usually differs from that one
+  function strShift() {
+    const per = s.toneAutoStr || {}, ref = s.toneRange.si != null && per[s.toneRange.si] != null ? per[s.toneRange.si] : (v => v.length > 1 ? v.reduce((a, x) => a + x, 0) / v.length : null)(Object.values(per));
+    return curStr == null || per[curStr] == null || ref == null ? 0 : clamp(per[curStr] - ref, -10, 10);
+  }
   function rangeNow() {
-    if (s.toneRange) return lift({ lo: s.toneRange.lo, hi: s.toneRange.hi });
+    if (s.toneRange) { const k = strShift(); return lift({ lo: s.toneRange.lo + k, hi: s.toneRange.hi + k }); }
     const top = topNow();
     if (top != null) return lift({ lo: top - 30, hi: top });
     return null;
@@ -198,7 +208,7 @@ function mountTone(el, st) {
   // doesn't sit pinned at the top), a quarter of the way if it was quieter, so a quiet string or a soft day settles
   // in over a few bows without the scale jumping. Per string, plus an overall one.
   function learn(b) {
-    if (s.toneRange || !b || b.pts.length < 20) return;
+    if (!b || b.pts.length < 20) return;
     const d = b.pts.map(p => p.db).sort((x, y) => x - y), p95 = d[Math.floor(d.length * 0.95)];
     if (p95 < -70) return;
     const ease = (old) => old == null ? p95 : old + (p95 - old) * (p95 > old ? 0.6 : 0.25);
@@ -269,6 +279,6 @@ function mountTone(el, st) {
     g.innerHTML = out;
     const sc = $('#tn-score', el); if (sc) sc.textContent = score == null ? '' : 'Last bow: ' + score;
   };
-  tick();
-  cleanup.push(() => { off(); cancelAnimationFrame(raf); clearInterval(wallT); save(); });
+  tick(); A.Mic.also = [55, 62, 69, 76];   // open strings: an octave above one is usually the detector
+  cleanup.push(() => { A.Mic.also = null; off(); cancelAnimationFrame(raf); clearInterval(wallT); save(); });
 }

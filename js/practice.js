@@ -19,6 +19,7 @@ function vPractice(c) {
   const ctx = practiceContext(st);
   let main = '';
   if (st.note) main += `<div class="muted small">${esc(st.note)}</div>`;
+  if (LISTEN.includes(st.kind)) main += '<div class="pn" id="m-name"></div>';
   if (st.kind === 'tone') main += '<div class="panel tone" id="m-tone"></div>';
   if (st.kind === 'scales' || st.kind === 'scalevar') main += '<div class="panel" id="m-scales"></div>';
   if (st.kind === 'pieces') main += '<div class="panel" id="m-pieces"></div>';
@@ -65,6 +66,7 @@ function vPractice(c) {
   if (on.includes('metro')) panel('#p-metro', () => mountMetro($('#p-metro'), st.kind === 'fingers' ? { key: 'fw' + fwDrill(), def: FW.TEMPO0[fwDrill()] } : { key: st.id, daily: K.dailyTempo, def: K.dailyTempo || (st.kind === 'tone' ? 60 : 80) }));
   if (on.includes('drone')) panel('#p-drone', () => mountDrone($('#p-drone'), ctx.drone));
   if (on.includes('trace')) panel('#p-trace', () => mountTrace($('#p-trace'), { vibrato: st.kind === 'vibrato', lanes: ctx.lanes, chromOnly: ctx.chromOnly, fill: stand || !!staged, compact: (stand || !!staged) && !traceMain, height: st.kind === 'vibrato' ? 300 : hasMain ? 200 : 300, keyPick: !['scales', 'scalevar', 'vibrato', 'shift'].includes(st.kind), shift: st.kind === 'shift' ? shiftLanes : null }));
+  if (LISTEN.includes(st.kind)) { panel('#m-name', () => mountPieceName($('#m-name'), st)); listenIn(st); }
   if (st.kind === 'shift') coverTrace();
   // tool switches along the bottom
   const dock = $('#dock');

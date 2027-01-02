@@ -16,7 +16,7 @@ function mountScalesStep(el, ctx, st) {
   const targetOf2 = it => P.target[tk(it)] || (it.pat ? Math.round((P.target[it.type] || base) * (it.pat === '3note' ? 2 / 3 : it.pat === '4ths' || it.pat === '6ths' ? 0.85 : 1)) : base);
   const npbOf = it => it.pat === '3note' ? 3 : it.pat ? 2 : S.TYPES[it.type].chord ? 1 : 2;   // arpeggios in crotchets, scales in quavers
   const stopRun = (keepMarks, keepLook) => {
-    liveKeep = 60; clearTimeout(loopT); traceHush = false; stepTarget = null; el.classList.remove('running'); A.Mic.expect = null;
+    liveKeep = 60; clearTimeout(loopT); traceHush = false; stepTarget = null; el.classList.remove('running'); A.Mic.expect = A.Mic.also = null;
     if (!keepLook && paGuide) paGuide = null;
     if (!run) return;
     if (run.clip) { run.clip.drop(); run.clip = null; }
@@ -24,7 +24,7 @@ function mountScalesStep(el, ctx, st) {
     if (run.timed && metroOwner === st.id) A.Metro.stop();
     const p = $('#p-metro'); if (p && p._redraw) p._redraw();
     if (!keepMarks) { run.els.forEach(e => { e.classList.remove('pa-cur', 'pa-good', 'pa-warn', 'pa-bad', 'pa-none', 'pa-pass'); e.style.color = ''; }); $$('.sign-mark', el).forEach(x => x.remove()); }
-    run = null; A.Mic.expect = null;
+    run = null; A.Mic.expect = A.Mic.also = null;
   };
   cleanup.push(() => stopRun(true));
   let D = null, it = null;
@@ -148,7 +148,7 @@ function mountScalesStep(el, ctx, st) {
     const tg = q => targetOf(D.notes[idx[q]].midi, info, J);
     const fresh = () => idx.map(() => ({ land: null, settle: null, passed: false }));
     // firstLand: the first landing on each note this run, kept even if you go back and land it again (it's what's recorded)
-    let firstLand = [], marks = fresh(), p = 0, arr = null, streak = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null;
+    let firstLand = [], marks = fresh(), p = 0, arr = null, streak = 0, wait = 0, lastTxt = '', departed = true, departT = 0, prevT = null, heldT = null;
     liveKeep = 300;
     run = { els, raf: 0, t0: A.getCtx().currentTime, clip: cfg.kind === 'check' ? runClip() : null };
     el.classList.add('running'); traceHush = false; paGuide = null;   // these are for listening and adjusting: the trace stays fully on
@@ -193,6 +193,12 @@ function mountScalesStep(el, ctx, st) {
       P.last = { key: D.skey, text: html }; save();
       stopRun(true); setGo(false, 'Play along'); res.innerHTML = html; announce(html); refreshSpots();
     };
+    // has this pitch been held for so many seconds, up to now: nearly every reading within 30¢ of it, and no gaps
+    const heldFor = (pitch, secs, now) => {
+      const w = live.filter(d => d.t > now - secs && d.midi != null); if (w.length < 10 || w[0].t > now - secs + 0.1 || now - w[w.length - 1].t > 0.1) return false;
+      for (let i = 1; i < w.length; i++) if (w[i].t - w[i - 1].t > 0.15) return false;
+      return w.filter(d => Math.abs(d.midi - pitch) < 0.3).length / w.length >= 0.9;
+    };
     const loop = () => {
       if (!run) return;
       run.raf = requestAnimationFrame(loop);
@@ -218,20 +224,20 @@ function mountScalesStep(el, ctx, st) {
           marks[p].settle = now - (marks[p].t0 != null ? marks[p].t0 : arr.t); marks[p].passed = true;
           const e = els[idx[p]];
           if (e) { e.classList.remove('pa-cur'); e.style.color = devShade(med, col); marks[p].held = med; e.classList.remove('pa-pass'); void e.getBBox(); e.classList.add('pa-pass'); }
-          prevT = T; departed = false;
+          prevT = heldT = T; departed = false; A.Mic.also = [D.notes[idx[p]].midi];   // it's probably still sounding
           next(); return;
         }
       }
       // going back: holding one of the last few notes (a different pitch from this one) moves the highlight to it.
       // Only once you've left the note just passed, so carrying on holding it doesn't count.
       if (!departed && (!lastR || prevT == null || Math.abs(lastR.midi - prevT) > 0.3)) { departed = true; departT = now; }
-      const since2 = departed ? recent.filter(d => d.t > departT) : [];
-      if (since2.length >= 10) {
-        const med = since2.map(d => d.midi).sort((a, b) => a - b)[since2.length >> 1];
-        for (let k = p - 1; k >= Math.max(0, p - 4); k--) {
-          const Tk = tg(k);
-          if (Math.abs(med - Tk) < 0.3 && Math.abs(Tk - T) > 0.5) { p = k; clearFrom(k); setCur(); departed = true; departT = now; prevT = null; return; }
-        }
+      // It has to be held, clearly and without a break, for 0.6 s: a false reading is usually shorter. An octave (or a
+      // twelfth or two octaves) above what's being played is what a false reading looks like, so that takes 1.2 s.
+      if (departed) for (let k = p - 1; k >= Math.max(0, p - 4); k--) {
+        const Tk = tg(k); if (Math.abs(Tk - T) <= 0.5) continue;
+        const ghost = [T, heldT].some(x => x != null && [12, 19, 24].some(o => Math.abs(Tk - x - o) < 0.5));
+        if (now - departT < (ghost ? 1.2 : 0.6) || !heldFor(Tk, ghost ? 1.2 : 0.6, now)) continue;
+        p = k; clearFrom(k); setCur(); departed = true; departT = now; prevT = null; A.Mic.also = null; return;
       }
       // status, with help if a note won't settle
       const since = arr ? now - arr.t : 0;

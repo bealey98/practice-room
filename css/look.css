@@ -93,6 +93,8 @@
 /* long bows: these keep their room, so the picture under them never has to change size */
 .tn-ok{display:inline-block;width:1.1em;text-align:left}#tn-str small{font-variant-numeric:tabular-nums}.tn-last{font-weight:600;min-width:15.5em;min-height:1.5em;text-align:right;white-space:nowrap}
 @media (max-width:640px){.tn-last{min-width:0;flex:1 0 100%;order:-1;text-align:left}}
+/* what's being played */
+.pn{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.stand .pn{padding:12px clamp(16px,2.8vw,36px) 0}.pn label{display:flex;gap:12px;align-items:center;flex:1 1 260px;max-width:620px}.pn input{flex:1;min-width:0;font:inherit;font-weight:600;color:inherit;background:var(--surf2);border:0;border-radius:14px;padding:10px 14px;min-height:46px}.pn button{min-height:46px!important}
 /* warm-up: big enough to follow standing back from the screen */
 .wu{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(12px,3vw,44px);align-items:center;max-width:1160px;margin:0 auto;width:100%}
 .wu-f{width:100%;height:min(66vh,620px);object-fit:contain;display:block}
